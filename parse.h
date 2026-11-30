@@ -296,6 +296,7 @@ int get_global_symbol_param_pointer_depth (const char *name, int param_index);
 int get_global_symbol_array_element_size (const char *name);
 int get_global_symbol_pointer_depth (const char *name);
 int get_global_symbol_pointed_size (const char *name);
+int get_global_symbol_object_size (const char *name);
 int get_global_symbol_array (const char *name);
 int get_global_symbol_size (const char *name);
 

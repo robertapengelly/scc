@@ -1095,7 +1095,7 @@ static int parse_sizeof_member_expr_size (int leading_stars, int consume_inner_r
     } else if (find_global_symbol (tok.ident) >= 0) {
     
         int global_index = find_global_symbol (tok.ident);
-        size = get_global_symbol_size (tok.ident);
+        size = get_global_symbol_object_size (tok.ident);
         
         pointer_depth = get_global_symbol_pointer_depth (tok.ident);
         pointed_size = get_global_symbol_pointed_size (tok.ident);
@@ -1155,39 +1155,13 @@ static int parse_sizeof_member_expr_size (int leading_stars, int consume_inner_r
                 get_token ();
             }
             
-            if (final_is_array && leading_stars > 0) {
-            
-                int remaining_stars = leading_stars - 1;
-                int elem_size = final_array_element_size > 0 ? final_array_element_size :
-                    (final_pointer_depth > 0 ? DATA_PTR : final_pointed_size);
-                
-                /*
-                 * In expressions, an array object decays to a pointer to its first
-                 * element before the leading '*' operators are applied.  For an
-                 * array of pointers, sizeof(*array) is therefore pointer-sized,
-                 * not the size of the pointed-to base type.
-                 */
-                size = elem_size > 0 ? elem_size : size;
-                
-                if (remaining_stars > 0 && final_pointer_depth >= remaining_stars) {
-                
-                    int remaining_depth = final_pointer_depth - remaining_stars;
-                    size = remaining_depth > 0 ? DATA_PTR : final_pointed_size;
-                
-                }
-                
-                final_is_array = 0;
-                final_pointer_depth = 0;
-            
+            if (final_is_array) {
+                size = final_array_element_size > 0 ? final_array_element_size : (final_pointer_depth > 0 ? DATA_PTR : final_pointed_size);
             } else if (final_pointer_depth > 0) {
             
                 size = final_pointer_depth > 1 ? DATA_PTR : final_pointed_size;
                 final_pointer_depth--;
             
-            } else if (final_is_array && final_array_element_size > 0) {
-                size = final_array_element_size;
-            } else if (final_is_array && final_pointed_size > 0) {
-                size = final_pointed_size;
             }
             
             final_is_array = 0;
@@ -2616,6 +2590,18 @@ int get_global_symbol_size (const char *name) {
     }
     
     return DATA_INT & 0x1f;
+
+}
+
+int get_global_symbol_object_size (const char *name) {
+
+    int i = find_global_symbol (name);
+    
+    if (i >= 0 && global_symbols[i].is_array && global_symbols[i].pointer_depth > 0 && global_symbols[i].array_count > 0) {
+        return DATA_PTR * global_symbols[i].array_count;
+    }
+    
+    return get_global_symbol_size (name);
 
 }
 

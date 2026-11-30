@@ -7787,7 +7787,7 @@ static int sizeof_symbol_object_now (const char *name, int *sizep) {
     
     if (global_index >= 0 && get_global_symbol_kind (name) != GLOBAL_SYMBOL_FUNCTION) {
     
-        size = get_global_symbol_size (name);
+        size = get_global_symbol_object_size (name);
         
         if (size < 1) {
             size = DATA_INT & 0x1f;
