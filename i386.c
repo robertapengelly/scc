@@ -15693,7 +15693,7 @@ static struct token *clone_current_token_now (void) {
 
 }
 
-static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *addr_reg, int offset, int size) {
+static int emit_aggregate_copy_from_current_rhs_to_addr_reg_ex_now (const char *addr_reg, int offset, int size, int aggregate) {
 
     struct local_symbol *rhs_sym;
     char *rhs_name;
@@ -15716,7 +15716,7 @@ static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *add
      * symbol then has a large array size, but the LHS is only a pointer, so
      * emitting a fixed-size aggregate copy corrupts the FILE object.
      */
-    if (size < (DATA_LLONG & 0x1f)) {
+    if (!aggregate && size < (DATA_LLONG & 0x1f)) {
         return 0;
     }
     
@@ -16244,7 +16244,7 @@ static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *add
         struct token *saved_rhs_tok = clone_current_token_now ();
         get_token ();
         
-        if (rhs_size <= (DATA_LLONG & 0x1f) && tok.kind != TOK_DOT && tok.kind != TOK_ARROW && tok.kind != TOK_LBRACK) {
+        if (!aggregate && rhs_size <= (DATA_LLONG & 0x1f) && tok.kind != TOK_DOT && tok.kind != TOK_ARROW && tok.kind != TOK_LBRACK) {
         
             free (rhs_name);
             
@@ -16305,6 +16305,10 @@ static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *add
     free (rhs_name);
     return 1;
 
+}
+
+static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *addr_reg, int offset, int size) {
+    return emit_aggregate_copy_from_current_rhs_to_addr_reg_ex_now (addr_reg, offset, size, 0);
 }
 
 static void emit_load_member_address_for_copy_now (const char *reg, struct local_symbol *sym, const char *name, enum token_kind member_op, int offset) {
@@ -30044,10 +30048,15 @@ static int parse_parenthesized_indirect_member_assignment_statement (void) {
     
     unsigned long member_line;
     
+    int member_pointer_depth = 0;
     int member_offset = 0;
     int member_size = DATA_INT & 0x1f;
-    int saw_close = 0;
+    
     int lvalue_outer_paren_depth = 0;
+    int saw_close = 0;
+    
+    const char *object_tag_name = 0;
+    int object_size = 0;
     
     if (tok.kind != TOK_LPAREN || !source_starts_parenthesized_star_now ()) {
         return 0;
@@ -30143,7 +30152,28 @@ static int parse_parenthesized_indirect_member_assignment_statement (void) {
         }
     
     } else {
+    
+        if (tok.kind == TOK_IDENT && tok.ident) {
+        
+            struct local_symbol *object = find_local_symbol (tok.ident);
+            int object_global = find_global_symbol (tok.ident);
+            
+            if (object && object->pointer_depth > 0) {
+            
+                object_size = object->pointed_size;
+                object_tag_name = object->pointed_tag_name;
+            
+            } else if (object_global >= 0 && get_global_symbol_pointer_depth (tok.ident) > 0) {
+            
+                object_size = get_global_symbol_pointed_size (tok.ident);
+                object_tag_name = get_global_symbol_tag_name (tok.ident);
+            
+            }
+        
+        }
+        
         emit_load_assignment_rhs_expression_to_reg ("edx");
+    
     }
     
     while (tok.kind == TOK_RPAREN) {
@@ -30272,7 +30302,7 @@ static int parse_parenthesized_indirect_member_assignment_statement (void) {
     member = xstrdup (tok.ident);
     get_token ();
     
-    if (!find_member_info (member, &member_offset, &member_size)) {
+    if (!find_member_info_ex_bounded (member, object_size, object_tag_name, &member_offset, &member_size, 0, &member_pointer_depth, 0, 0)) {
     
         report_line_at (get_filename (), member_line, REPORT_ERROR, member_start, member_caret, "unknown member '%s'", member);
         free (member);
@@ -30302,7 +30332,15 @@ static int parse_parenthesized_indirect_member_assignment_statement (void) {
     
         if (op == TOK_ASSIGN) {
         
+            if (!member_pointer_depth && last_found_member_tag_name && emit_aggregate_copy_from_current_rhs_to_addr_reg_ex_now ("edx", member_offset, member_size, 1)) {
+            
+                expect_semi_or_recover ();
+                return 1;
+            
+            }
+            
             emit_push_reg_now ("edx");
+            
             emit_load_assignment_rhs_expression_to_reg ("eax");
             emit_pop_reg_now ("edx");
         

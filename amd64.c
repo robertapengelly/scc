@@ -16892,7 +16892,7 @@ static struct token *clone_current_token_now (void) {
 
 }
 
-static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *addr_reg, int offset, int size) {
+static int emit_aggregate_copy_from_current_rhs_to_addr_reg_ex_now (const char *addr_reg, int offset, int size, int aggregate) {
 
     struct local_symbol *rhs_sym;
     char *rhs_name;
@@ -16915,7 +16915,7 @@ static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *add
      * symbol then has a large array size, but the LHS is only a pointer, so
      * emitting a fixed-size aggregate copy corrupts the FILE object.
      */
-    if (size < (DATA_LLONG & 0x1f)) {
+    if (!aggregate && size < (DATA_LLONG & 0x1f)) {
         return 0;
     }
     
@@ -17443,7 +17443,7 @@ static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *add
         struct token *saved_rhs_tok = clone_current_token_now ();
         get_token ();
         
-        if (rhs_size <= (DATA_LLONG & 0x1f) && tok.kind != TOK_DOT && tok.kind != TOK_ARROW && tok.kind != TOK_LBRACK) {
+        if (!aggregate && rhs_size <= (DATA_LLONG & 0x1f) && tok.kind != TOK_DOT && tok.kind != TOK_ARROW && tok.kind != TOK_LBRACK) {
         
             free (rhs_name);
             
@@ -17504,6 +17504,10 @@ static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *add
     free (rhs_name);
     return 1;
 
+}
+
+static int emit_aggregate_copy_from_current_rhs_to_addr_reg_now (const char *addr_reg, int offset, int size) {
+    return emit_aggregate_copy_from_current_rhs_to_addr_reg_ex_now (addr_reg, offset, size, 0);
 }
 
 static void emit_load_member_address_for_copy_now (const char *reg, struct local_symbol *sym, const char *name, enum token_kind member_op, int offset) {
@@ -32225,8 +32229,10 @@ static int parse_parenthesized_indirect_member_assignment_statement (void) {
     
     unsigned long member_line;
     
+    int member_pointer_depth = 0;
     int member_offset = 0;
     int member_size = DATA_INT & 0x1f;
+    
     int saw_close = 0;
     int lvalue_outer_paren_depth = 0;
     
@@ -32477,7 +32483,7 @@ static int parse_parenthesized_indirect_member_assignment_statement (void) {
     member = xstrdup (tok.ident);
     get_token ();
     
-    if (!find_member_info_ex_bounded (member, object_size, object_tag_name, &member_offset, &member_size, 0, 0, 0, 0)) {
+    if (!find_member_info_ex_bounded (member, object_size, object_tag_name, &member_offset, &member_size, 0, &member_pointer_depth, 0, 0)) {
     
         report_line_at (get_filename (), member_line, REPORT_ERROR, member_start, member_caret, "unknown member '%s'", member);
         free (member);
@@ -32507,7 +32513,15 @@ static int parse_parenthesized_indirect_member_assignment_statement (void) {
     
         if (op == TOK_ASSIGN) {
         
+            if (!member_pointer_depth && last_found_member_tag_name && emit_aggregate_copy_from_current_rhs_to_addr_reg_ex_now ("rdx", member_offset, member_size, 1)) {
+            
+                expect_semi_or_recover ();
+                return 1;
+            
+            }
+            
             emit_push_reg_now ("rdx");
+            
             emit_load_assignment_rhs_expression_to_reg ("rax");
             emit_pop_reg_now ("rdx");
         
