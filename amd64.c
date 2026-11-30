@@ -7761,6 +7761,7 @@ static int sizeof_text_simple_identifier_now (const char *p, char *name, size_t 
 static int sizeof_symbol_object_now (const char *name, int *sizep) {
 
     struct local_symbol *sym;
+    
     int global_index;
     int size;
     
@@ -21437,6 +21438,7 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                     deref_size = lhs_sym->pointed_size;
                 }
                 
+                rhs_last_scalar_is_unsigned = (lhs_sym->pointer_depth == 1) ? (lhs_sym->pointed_is_unsigned && deref_size >= (DATA_INT & 0x1f) ? 1 : 0) : -1;
                 emit_load_deref_reg_ex_now (reg, deref_size, lhs_sym->pointer_depth == 1 ? lhs_sym->pointed_is_unsigned : 0);
                 
                 if (lhs_sym->pointer_depth > 1) {
@@ -21479,6 +21481,7 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                     deref_size = get_global_symbol_pointed_size (lhs_name);
                 }
                 
+                rhs_last_scalar_is_unsigned = (get_global_symbol_pointer_depth (lhs_name) == 1) ? (get_global_symbol_pointed_is_unsigned (lhs_name) && deref_size >= (DATA_INT & 0x1f) ? 1 : 0) : -1;
                 emit_load_deref_reg_ex_now (reg, deref_size, get_global_symbol_pointer_depth (lhs_name) == 1 ? get_global_symbol_pointed_is_unsigned (lhs_name) : 0);
                 
                 if (get_global_symbol_pointer_depth (lhs_name) > 1) {
