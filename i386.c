@@ -10716,7 +10716,8 @@ static int emit_load_prefix_incdec_member_to_reg_now (const char *reg) {
             member = xstrdup (tok.ident);
             get_token ();
             
-            if (!find_member_info (member, &offset, &size)) {
+            if (!find_member_info_ex_bounded (member, sym ? sym->pointed_size : get_global_symbol_pointed_size (name),
+                sym ? sym->pointed_tag_name : get_global_symbol_tag_name (name), &offset, &size, 0, 0, 0, 0)) {
             
                 report_line_at (get_filename (), member_line, REPORT_ERROR, member_start, member_caret, "unknown member '%s'", member);
                 
@@ -10805,7 +10806,7 @@ static int emit_load_prefix_incdec_member_to_reg_now (const char *reg) {
     member = xstrdup (tok.ident);
     get_token ();
     
-    if (!find_member_info (member, &offset, &size)) {
+    if (!find_member_info_ex_bounded (member, postfix_copy_lvalue_size, postfix_copy_lvalue_tag_name, &offset, &size, 0, 0, 0, 0)) {
     
         report_line_at (get_filename (), member_line, REPORT_ERROR, member_start, member_caret, "unknown member '%s'", member);
         
