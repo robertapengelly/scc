@@ -10621,6 +10621,9 @@ static int emit_load_prefix_incdec_to_reg_now (const char *reg) {
         emit_load_global_to_reg_ex (reg, name, get_global_symbol_size (name), get_global_symbol_unsigned (name));
     }
     
+    set_rhs_last_pointer_info (sym ? sym->pointer_depth : get_global_symbol_pointer_depth (name),
+        sym ? sym->pointed_size : get_global_symbol_pointed_size (name));
+    
     free (name);
     return 1;
 
@@ -10762,6 +10765,9 @@ static int emit_load_prefix_incdec_member_to_reg_now (const char *reg) {
         } else if (find_global_symbol (name) >= 0) {
             emit_load_global_to_reg_ex (reg, name, get_global_symbol_size (name), get_global_symbol_unsigned (name));
         }
+        
+        set_rhs_last_pointer_info (sym ? sym->pointer_depth : get_global_symbol_pointer_depth (name),
+            sym ? sym->pointed_size : get_global_symbol_pointed_size (name));
         
         free (name);
         return 1;
@@ -27854,7 +27860,7 @@ static void emit_incdec_symbol_now (struct local_symbol *sym, const char *name, 
     
     if (pointer_depth > 0) {
     
-        emit_incdec_pointer_symbol_now (sym, name, op, pointed_size);
+        emit_incdec_pointer_symbol_now (sym, name, op, pointer_depth > 1 ? (DATA_PTR & 0x1f) : pointed_size);
         return;
     
     }
