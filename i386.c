@@ -26520,6 +26520,13 @@ static void emit_load_assignment_binary_expression_to_reg (const char *reg) {
         int64_s v = const64_from_current_foldable_expr ();
         emit_load_const32_to_reg_now (reg, v);
         
+        clear_rhs_last_pointer_info ();
+        postfix_member_seen = 0;
+        
+        rhs_last_explicit_integer_cast_signedness = -1;
+        rhs_last_narrow_unsigned_for_warning = 0;
+        rhs_last_scalar_is_unsigned = -1;
+        
         return;
     
     }

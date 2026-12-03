@@ -28205,6 +28205,12 @@ static void emit_call_identifier_to_reg_now (const char *name, const char *reg, 
     
     set_rhs_last_pointer_info (get_global_symbol_pointer_depth (name), get_global_symbol_pointed_size (name));
     
+    if (get_global_symbol_pointer_depth (name) == 0) {
+        rhs_last_scalar_is_unsigned = get_global_symbol_unsigned (name) ? 1 : 0;
+    } else {
+        rhs_last_scalar_is_unsigned = -1;
+    }
+    
     pending_struct_return_lhs = 0;
     pending_struct_return_global_name = 0;
     pending_struct_return_stack_address = 0;
@@ -29031,6 +29037,13 @@ static void emit_load_assignment_binary_expression_to_reg (const char *reg) {
     
         int64_s v = const64_from_current_foldable_expr ();
         emit_load_const32_to_reg_now (reg, v);
+        
+        clear_rhs_last_pointer_info ();
+        postfix_member_seen = 0;
+        
+        rhs_last_explicit_integer_cast_signedness = -1;
+        rhs_last_narrow_unsigned_for_warning = 0;
+        rhs_last_scalar_is_unsigned = -1;
         
         return;
     
