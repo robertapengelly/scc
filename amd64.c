@@ -38423,6 +38423,13 @@ static int source_condition_has_top_level_compare_now (const char *p) {
                 return 0;
             }
             
+            if (p[0] == '-' && p[1] == '>') {
+            
+                p += 2;
+                continue;
+            
+            }
+            
             if (saw_operand) {
             
                 if ((p[0] == '=' && p[1] == '=') ||
