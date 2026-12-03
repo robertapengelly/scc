@@ -1554,7 +1554,7 @@ int find_member_info_ex_bounded (const char *name, int max_size, const char *own
 
 }
 
-int parse_constexpr_null_member_address_after_lparen (int64_s *out) {
+int parse_constexpr_null_member_address_after_lparen (int64_s *out, int *parentheses) {
 
     char current_tag_name[128];
     
@@ -1569,6 +1569,10 @@ int parse_constexpr_null_member_address_after_lparen (int64_s *out) {
     
     get_token ();
     
+    if (parentheses) {
+        (*parentheses)++;
+    }
+    
     /*
      * Accept both common offsetof spellings:
      *
@@ -1580,14 +1584,14 @@ int parse_constexpr_null_member_address_after_lparen (int64_s *out) {
      * normal form and expr_const64() reported "integer constant expression
      * expected" at the '&'.
      */
-    if (!is_type_start (tok.kind)) {
+    while (tok.kind == TOK_LPAREN) {
     
-        if (tok.kind != TOK_LPAREN) {
-            return 0;
-        }
-        
         get_token ();
-        need_closing_paren = 1;
+        need_closing_paren++;
+        
+        if (parentheses) {
+            (*parentheses)++;
+        }
     
     }
     
@@ -1699,7 +1703,7 @@ int parse_constexpr_null_member_address_after_lparen (int64_s *out) {
     
     }
     
-    if (need_closing_paren) {
+    while (need_closing_paren-- > 0) {
         expect (TOK_RPAREN, ")");
     }
     
@@ -2162,7 +2166,7 @@ int parse_constexpr_address_of_null_member (int64_s *out) {
     
     get_token ();
     
-    if (parse_constexpr_null_member_address_after_lparen (out)) {
+    if (parse_constexpr_null_member_address_after_lparen (out, 0)) {
         return 1;
     }
     

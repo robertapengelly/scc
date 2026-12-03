@@ -15078,7 +15078,7 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
     int global_index;
     
     int current_object_size = 0;
-    int parenthesis_consumed = 0;
+    int parentheses = 1;
     
     if (tok.kind != TOK_LPAREN) {
         return 0;
@@ -15145,6 +15145,8 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
             while (tok.kind == TOK_LPAREN) {
             
                 parens++;
+                parentheses++;
+                
                 get_token ();
             
             }
@@ -15176,7 +15178,7 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
         
             int64_s offset_value;
             
-            if (parse_constexpr_null_member_address_after_lparen (&offset_value)) {
+            if (parse_constexpr_null_member_address_after_lparen (&offset_value, &parentheses)) {
             
                 emit_load_const32_to_reg_now (reg, offset_value);
                 return 1;
@@ -15190,7 +15192,14 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
     if (tok.kind == TOK_STAR) {
     
         struct aggregate_tag_entry *entry;
-        get_token ();
+        int dereferences = 0;
+        
+        while (tok.kind == TOK_STAR) {
+        
+            dereferences++;
+            get_token ();
+        
+        }
         
         if (tok.kind != TOK_IDENT) {
         
@@ -15207,7 +15216,7 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
         src = find_local_symbol (name);
         global_index = find_global_symbol (name);
         
-        if (src && src->pointer_depth > 0) {
+        if (src && src->pointer_depth >= dereferences) {
         
             current_object_tag_name = src->pointed_tag_name;
             current_object_size = src->pointed_size;
@@ -15217,16 +15226,13 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
             } else {
                 emit_load_local_to_reg (reg, src->offset, DATA_PTR);
             }
-            
-            emit_load_deref_reg_now (reg, DATA_PTR & 0x1f);
         
-       } else if (global_index >= 0 && get_global_symbol_pointer_depth (name) > 0) {
+        } else if (global_index >= 0 && get_global_symbol_pointer_depth (name) >= dereferences) {
         
             current_object_tag_name = get_global_symbol_tag_name (name);
             current_object_size = get_global_symbol_pointed_size (name);
             
             emit_load_global_to_reg (reg, name, DATA_PTR);
-            emit_load_deref_reg_now (reg, DATA_PTR & 0x1f);
         
         } else {
         
@@ -15251,7 +15257,22 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
         free (name);
         
         expect (TOK_RPAREN, ")");
-        parenthesis_consumed = 1;
+        parentheses--;
+        
+        while (parentheses > 0 && tok.kind == TOK_RPAREN) {
+        
+            get_token ();
+            parentheses--;
+        
+        }
+        
+        if (tok.kind != TOK_ARROW) {
+            dereferences--;
+        }
+        
+        while (dereferences-- > 0) {
+            emit_load_deref_reg_now (reg, DATA_PTR & 0x1f);
+        }
         
         goto parenthesized_address_members;
     
@@ -15509,7 +15530,7 @@ parenthesized_address_members:
     
     }
     
-    if (!parenthesis_consumed) {
+    while (parentheses-- > 0) {
         expect (TOK_RPAREN, ")");
     }
     
