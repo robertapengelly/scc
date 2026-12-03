@@ -18,6 +18,9 @@ struct load_line_data {
     unsigned long end_of_prev_real_line;
     
     unsigned long *new_line_number_p;
+    
+    struct load_line_comment *comments;
+    unsigned long comment_count, comment_capacity;
 
 };
 
@@ -27,6 +30,34 @@ extern void get_filename_and_line_number (const char **__filename_p, unsigned lo
 extern void *xmalloc (unsigned int __size);
 extern void *xrealloc (void *__ptr, unsigned int __size);
 
+static void record_comment (struct load_line_data *ll_data, unsigned long start, unsigned long end, unsigned long offset) {
+
+    struct load_line_comment *comment;
+    
+    if (ll_data->comment_count == ll_data->comment_capacity) {
+    
+        ll_data->comment_capacity += 8;
+        ll_data->comments = xrealloc (ll_data->comments, ll_data->comment_capacity * sizeof (*comment));
+    
+    }
+    
+    comment = &ll_data->comments[ll_data->comment_count++];
+    
+    comment->start = start;
+    comment->end = end;
+    comment->offset = offset;
+
+}
+
+const struct load_line_comment *load_line_comments (void *load_line_internal_data, unsigned long *count) {
+
+    struct load_line_data *ll_data = load_line_internal_data;
+    *count = ll_data->comment_count;
+    
+    return ll_data->comments;
+
+}
+
 int load_line (char **line_p, char **line_end_p, char **real_line_p, unsigned long *real_line_len_p, unsigned long *newlines_p, FILE *ifp, void **load_line_internal_data_p) {
 
     struct load_line_data *ll_data = *load_line_internal_data_p;
@@ -34,6 +65,9 @@ int load_line (char **line_p, char **line_end_p, char **real_line_p, unsigned lo
     
     int in_escape = 0, in_double_quote = 0, in_single_quote = 0;
     int in_block_comment = 0, in_line_comment = 0, possible_start_or_end_of_comment = 0, skipping_spaces = 0;
+    
+    unsigned long comment_start = 0;
+    ll_data->comment_count = 0;
     
     if (ll_data->end_of_prev_real_line) {
     
@@ -73,6 +107,10 @@ int load_line (char **line_p, char **line_end_p, char **real_line_p, unsigned lo
             
                 if (possible_start_or_end_of_comment && ll_data->real_line[pos_in_real_line] == '/') {
                 
+                    if (real_line_p) {
+                        record_comment (ll_data, comment_start, pos_in_real_line - 1, pos_in_line);
+                    }
+                    
                     possible_start_or_end_of_comment = 0;
                     pos_in_real_line++;
                     
@@ -103,6 +141,10 @@ int load_line (char **line_p, char **line_end_p, char **real_line_p, unsigned lo
             
                 if (ll_data->real_line[pos_in_real_line] == '\n') {
                 
+                    if (real_line_p) {
+                        record_comment (ll_data, comment_start, pos_in_real_line, pos_in_line);
+                    }
+                    
                     in_line_comment = 0;
                     break;
                 
@@ -198,7 +240,9 @@ int load_line (char **line_p, char **line_end_p, char **real_line_p, unsigned lo
                         possible_start_or_end_of_comment = 0;
                         ll_data->line[pos_in_line - 1] = ' ';
                         
+                        comment_start = pos_in_real_line;
                         in_block_comment = 1;
+                        
                         goto copying;
                     
                     } else if (ll_data->line[pos_in_line] == '/') {
@@ -209,7 +253,9 @@ int load_line (char **line_p, char **line_end_p, char **real_line_p, unsigned lo
                         
                             ll_data->line[pos_in_line - 1] = ' ';
                             
+                            comment_start = pos_in_real_line;
                             in_line_comment = 1;
+                            
                             goto copying;
                         
                         }
@@ -316,6 +362,10 @@ int load_line (char **line_p, char **line_end_p, char **real_line_p, unsigned lo
                 return 1;
             }
             
+            if (real_line_p && in_line_comment) {
+                record_comment (ll_data, comment_start, pos_in_real_line, pos_in_line);
+            }
+            
             ll_data->line[pos_in_line] = '\n';
             ll_data->line[pos_in_line + 1] = '\0';
             
@@ -360,8 +410,9 @@ void load_line_destroy_internal_data (void *load_line_internal_data) {
     
         ll_data = load_line_internal_data;
         
-        free (ll_data->line);
         free (ll_data->real_line);
+        free (ll_data->comments);
+        free (ll_data->line);
         free (ll_data);
     
     }
@@ -380,6 +431,11 @@ void *load_line_create_internal_data (unsigned long *new_line_number_p) {
     ll_data->end_of_prev_real_line = 0;
     
     ll_data->new_line_number_p = new_line_number_p;
+    
+    ll_data->comments = 0;
+    ll_data->comment_count = 0;
+    ll_data->comment_capacity = 0;
+    
     return ll_data;
 
 }

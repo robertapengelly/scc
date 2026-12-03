@@ -9996,8 +9996,10 @@ static int emit_parse_postfix_subscript_scaled_address_ex_to_reg_now (const char
         get_token ();
         
         emit_push_reg_now (reg);
+        
         emit_load_subscript_index_to_reg_now (index_reg);
         expect (TOK_RBRACK, "]");
+        
         emit_pop_reg_now (reg);
         
         if (tok.kind == TOK_LBRACK) {
@@ -38911,7 +38913,7 @@ static void parse_statement (void) {
         
             int fall_index = fallthrough_switch_depth - 1;
             
-            if ((state->warn & WARN_FALLTHROUGH) && fallthrough_case_active[fall_index] && fallthrough_case_has_statement[fall_index] && !fallthrough_case_ends_control_flow[fall_index]) {
+            if ((state->warn & WARN_FALLTHROUGH) && !tok.fallthrough && fallthrough_case_active[fall_index] && fallthrough_case_has_statement[fall_index] && !fallthrough_case_ends_control_flow[fall_index]) {
                 report_line_at (get_filename (), case_line, REPORT_WARNING, case_start, case_caret, "this case may be reached by fallthrough");
             }
             
@@ -38948,7 +38950,7 @@ static void parse_statement (void) {
         
             int fall_index = fallthrough_switch_depth - 1;
             
-            if ((state->warn & WARN_FALLTHROUGH) && fallthrough_case_active[fall_index] && fallthrough_case_has_statement[fall_index] && !fallthrough_case_ends_control_flow[fall_index]) {
+            if ((state->warn & WARN_FALLTHROUGH) && !tok.fallthrough && fallthrough_case_active[fall_index] && fallthrough_case_has_statement[fall_index] && !fallthrough_case_ends_control_flow[fall_index]) {
                 report_line_at (get_filename (), default_line, REPORT_WARNING, default_start, default_caret, "this case may be reached by fallthrough");
             }
             

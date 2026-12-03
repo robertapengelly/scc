@@ -52,6 +52,11 @@ struct history {
 
 static struct vector *vec_tokens = 0;
 
+static unsigned long *fallthrough_offsets = 0;
+static unsigned long fallthrough_count = 0, fallthrough_capacity = 0;
+
+static int pending_fallthrough = 0;
+
 static int handler_include (char *start, char **pp) {
 
     char *caret, *sname, ch;
@@ -347,12 +352,98 @@ error:
 
 }
 
+static int is_fallthrough_comment (const char *p, const char *end) {
+
+    const char *word = "fall";
+    
+    while (p < end && isspace ((unsigned char) *p)) {
+        p++;
+    }
+    
+    while (*word) {
+    
+        if (p == end || tolower ((unsigned char) *p++) != *word++) {
+            return 0;
+        }
+    
+    }
+    
+    if (p < end && *p == '-') {
+        p++;
+    }
+    
+    while (p < end && isspace ((unsigned char) *p)) {
+        p++;
+    }
+    
+    word = "through";
+    
+    while (*word) {
+    
+        if (p == end || tolower ((unsigned char) *p++) != *word++) {
+            return 0;
+        }
+    
+    }
+    
+    while (p < end && isspace ((unsigned char) *p)) {
+        p++;
+    }
+    
+    return p == end;
+
+}
+
+static void record_fallthrough_offset (char *p, char *end, unsigned long base) {
+
+    char *next = skip_whitespace (p);
+    
+    if (next >= end) {
+    
+        pending_fallthrough = 1;
+        return;
+    
+    }
+    
+    if (fallthrough_count == fallthrough_capacity) {
+    
+        fallthrough_capacity += 8;
+        fallthrough_offsets = xrealloc (fallthrough_offsets, fallthrough_capacity * sizeof (*fallthrough_offsets));
+    
+    }
+    
+    fallthrough_offsets[fallthrough_count++] = base + (next - p);
+    pending_fallthrough = 0;
+
+}
+
+static void record_line_fallthrough (char *source, char *end, const char *real_line, unsigned long base) {
+
+    const struct load_line_comment *comments;
+    unsigned long count, i;
+    
+    if (pending_fallthrough) {
+        record_fallthrough_offset (source, end, base);
+    }
+    
+    comments = load_line_comments (load_line_internal_data, &count);
+    
+    for (i = 0; i < count; i++) {
+    
+        if (is_fallthrough_comment (real_line + comments[i].start, real_line + comments[i].end)) {
+            record_fallthrough_offset (source + comments[i].offset, end, base + comments[i].offset);
+        }
+    
+    }
+
+}
+
 static int get_line (void) {
 
     const char *filename;
     unsigned long line_number = 0, flags, ln;
     
-    char *saved_line, *caret, *temp, *name;
+    char *saved_line, *caret, *temp, *name, *real_line;
     int ch, ret;
     
     struct pp_pseudo_op_entry *poe;
@@ -363,7 +454,9 @@ static int get_line (void) {
         return 0;
     }
     
-    while (!load_line (&line, &line_end, 0, 0, &newlines, state->ifp, &load_line_internal_data)) {
+    fallthrough_count = 0;
+    
+    while (!load_line (&line, &line_end, &real_line, 0, &newlines, state->ifp, &load_line_internal_data)) {
     
         set_real_line_number (real_new_line_number);
         set_line_number (new_line_number);
@@ -385,6 +478,10 @@ static int get_line (void) {
         new_line_number += newlines + 1;
         
         start = saved_line = line;
+        
+        if (!ignore_line && *skip_whitespace (line) != '#') {
+            record_line_fallthrough (line, line_end, real_line, 0);
+        }
         
         while (line < line_end) {
         
@@ -1890,7 +1987,9 @@ void unget_token (struct token *saved_tok) {
     tok.ident = saved_tok->ident;
     tok.len = saved_tok->len;
     
+    tok.fallthrough = saved_tok->fallthrough;
     tok.is_unget = 1;
+    
     free (saved_tok);
 
 }
@@ -2011,23 +2110,25 @@ static int token_line_has_unclosed_function_macro (char *line_start, char *end) 
 
 static char *token_collect_macro_continuation (char *line_start, char **line_end_p) {
 
-    char *buf, *next, *next_end;
+    char *buf, *next, *next_end, *real_line;
     unsigned long len, next_len, cap, extra_newlines;
     
     len = *line_end_p - line_start;
     cap = len + 1;
     
     buf = xmalloc (cap + 1);
+    
     memcpy (buf, line_start, len);
     buf[len] = '\0';
     
     while (token_line_has_unclosed_function_macro (buf, buf + len)) {
     
-        if (load_line (&next, &next_end, 0, 0, &extra_newlines, state->ifp, &load_line_internal_data)) {
+        if (load_line (&next, &next_end, &real_line, 0, &extra_newlines, state->ifp, &load_line_internal_data)) {
             break;
         }
         
         next_len = next_end - next;
+        record_line_fallthrough (next, next_end, real_line, len + 1);
         
         if (len + 1 + next_len + 1 > cap) {
         
@@ -2121,8 +2222,9 @@ void get_token (void) {
                     load_line_internal_data = history->load_line_internal_data;
                     
                     vec_tokens = history->vec_tokens;
-                    real_new_line_number = history->real_new_line_number;
+                    pending_fallthrough = 0;
                     
+                    real_new_line_number = history->real_new_line_number;
                     set_filename_and_line_number (history->filename, history->line_number);
                     
                     if ((key = find_macro ("__FILE__"))) {
@@ -2172,6 +2274,36 @@ void get_token (void) {
         }
         
         vec_tokens = preprocess_line (&line, 0, 0, 0);
+        
+        {
+        
+            unsigned long i, j = 0;
+            struct token *entry;
+            
+            for (i = 0; i < (unsigned long) vec_tokens->length; i++) {
+            
+                entry = vec_tokens->data[i];
+                entry->fallthrough = 0;
+                
+                if (entry->report_start == start) {
+                
+                    unsigned long offset = entry->report_caret - start;
+                    
+                    while (j < fallthrough_count && fallthrough_offsets[j] <= offset) {
+                    
+                        if (fallthrough_offsets[j] == offset) {
+                            entry->fallthrough = 1;
+                        }
+                        
+                        j++;
+                    
+                    }
+                
+                }
+            
+            }
+        
+        }
         
         tok_index = 0;
         break;
@@ -2259,7 +2391,9 @@ int init_tokenizer (const char *ifile) {
     line_end = 0;
     real_new_line_number = 1;
     
+    pending_fallthrough = 0;
     load_line_internal_data = load_line_create_internal_data (&new_line_number);
+    
     return 0;
 
 }

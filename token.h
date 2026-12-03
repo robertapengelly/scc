@@ -154,7 +154,7 @@ struct token {
     
     } val;
     
-    int is_unget;
+    int is_unget, fallthrough;
 
 };
 
