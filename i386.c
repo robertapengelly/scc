@@ -9979,7 +9979,7 @@ static void emit_load_subscript_index_to_reg_now (const char *index_reg) {
 
 }
 
-static int emit_parse_postfix_subscript_scaled_address_to_reg_now (const char *reg, int elem_size) {
+static int emit_parse_postfix_subscript_scaled_address_ex_to_reg_now (const char *reg, int elem_size, int pointer_depth, int scalar_size, int *final_elem_size) {
 
     const char *index_reg;
     int saw_subscript = 0;
@@ -9992,7 +9992,7 @@ static int emit_parse_postfix_subscript_scaled_address_to_reg_now (const char *r
     
     while (tok.kind == TOK_LBRACK) {
     
-        saw_subscript = 1;
+        saw_subscript++;
         get_token ();
         
         emit_push_reg_now (reg);
@@ -10001,15 +10001,32 @@ static int emit_parse_postfix_subscript_scaled_address_to_reg_now (const char *r
         emit_pop_reg_now (reg);
         
         if (tok.kind == TOK_LBRACK) {
+        
             emit_load_indexed_pointer_to_reg_now (reg, index_reg);
+            
+            if (pointer_depth > 0) {
+            
+                elem_size = pointer_depth > 1 ? (DATA_PTR & 0x1f) : index_step_size (scalar_size);
+                pointer_depth--;
+            
+            }
+        
         } else {
             emit_add_indexed_scaled_address_to_reg_now (reg, index_reg, elem_size);
         }
     
     }
     
+    if (final_elem_size) {
+        *final_elem_size = elem_size;
+    }
+    
     return saw_subscript;
 
+}
+
+static int emit_parse_postfix_subscript_scaled_address_to_reg_now (const char *reg, int elem_size) {
+    return emit_parse_postfix_subscript_scaled_address_ex_to_reg_now (reg, elem_size, 0, 0, 0) != 0;
 }
 
 static int emit_parse_postfix_subscripts_to_reg_now (const char *reg, int elem_size, int pointer_depth, int pointed_size) {
@@ -15356,17 +15373,24 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
     if (tok.kind == TOK_LBRACK) {
     
         int elem_size = DATA_INT & 0x1f;
+        int pointer_depth = 0, scalar_size = 0, subscript_count;
         
         if (src) {
         
             elem_size = src->is_array ? (src->pointer_depth ? DATA_PTR : (src->array_element_size > 0 ? src->array_element_size : src->pointed_size)) :
                 (src->pointer_depth > 1 ? DATA_PTR : src->pointed_size);
+            
+            pointer_depth = src->pointer_depth + (src->is_array && src->pointer_depth > 0 ? 1 : 0);
+            scalar_size = src->pointed_size;
         
         } else if (global_index >= 0) {
         
             elem_size = get_global_symbol_array (name) ?
                 (get_global_symbol_pointer_depth (name) ? DATA_PTR : (get_global_symbol_array_element_size (name) > 0 ? get_global_symbol_array_element_size (name) : get_global_symbol_pointed_size (name))) :
                     (get_global_symbol_pointer_depth (name) > 1 ? DATA_PTR : get_global_symbol_pointed_size (name));
+            
+            pointer_depth = get_global_symbol_pointer_depth (name) + (get_global_symbol_array (name) && get_global_symbol_pointer_depth (name) > 0 ? 1 : 0);
+            scalar_size = get_global_symbol_pointed_size (name);
         
         }
         
@@ -15374,7 +15398,11 @@ static int emit_load_address_of_parenthesized_postfix_to_reg_now (const char *re
             elem_size = DATA_INT & 0x1f;
         }
         
-        emit_parse_postfix_subscript_scaled_address_to_reg_now (reg, elem_size);
+        subscript_count = emit_parse_postfix_subscript_scaled_address_ex_to_reg_now (reg, elem_size, pointer_depth, scalar_size, &elem_size);
+        
+        if (pointer_depth > 0 && tok.kind != TOK_ARROW && tok.kind != TOK_DOT) {
+            set_rhs_last_pointer_info (pointer_depth - subscript_count + 1, elem_size);
+        }
     
     }
     
@@ -19666,6 +19694,9 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             
                 int elem_size = src->is_array ? (src->pointer_depth ? DATA_PTR : (src->array_element_size > 0 ? src->array_element_size : src->pointed_size)) :
                     (src->pointer_depth > 1 ? DATA_PTR : src->pointed_size);
+                int pointer_depth = src->pointer_depth + (src->is_array && src->pointer_depth > 0 ? 1 : 0);
+                int scalar_size = src->pointed_size;
+                int subscript_count;
                 
                 if (elem_size <= 0) {
                     elem_size = DATA_INT & 0x1f;
@@ -19685,7 +19716,11 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                     emit_load_local_to_reg (reg, src->offset, DATA_PTR);
                 }
                 
-                emit_parse_postfix_subscript_scaled_address_to_reg_now (reg, elem_size);
+                subscript_count = emit_parse_postfix_subscript_scaled_address_ex_to_reg_now (reg, elem_size, pointer_depth, scalar_size, &elem_size);
+                
+                if (pointer_depth > 0 && tok.kind != TOK_ARROW && tok.kind != TOK_DOT) {
+                    set_rhs_last_pointer_info (pointer_depth - subscript_count + 1, elem_size);
+                }
                 
                 if (tok.kind == TOK_ARROW || tok.kind == TOK_DOT) {
                 
@@ -19781,6 +19816,9 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                 int elem_size = get_global_symbol_array (name) ?
                     (get_global_symbol_pointer_depth (name) ? DATA_PTR : (get_global_symbol_array_element_size (name) > 0 ? get_global_symbol_array_element_size (name) : get_global_symbol_pointed_size (name))) :
                         (get_global_symbol_pointer_depth (name) > 1 ? DATA_PTR : get_global_symbol_pointed_size (name));
+                int pointer_depth = get_global_symbol_pointer_depth (name) + (get_global_symbol_array (name) && get_global_symbol_pointer_depth (name) > 0 ? 1 : 0);
+                int scalar_size = get_global_symbol_pointed_size (name);
+                int subscript_count;
                 
                 if (elem_size <= 0) {
                     elem_size = DATA_INT & 0x1f;
@@ -19792,7 +19830,11 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                     emit_load_global_to_reg (reg, name, DATA_PTR);
                 }
                 
-                emit_parse_postfix_subscript_scaled_address_to_reg_now (reg, elem_size);
+                subscript_count = emit_parse_postfix_subscript_scaled_address_ex_to_reg_now (reg, elem_size, pointer_depth, scalar_size, &elem_size);
+                
+                if (pointer_depth > 0 && tok.kind != TOK_ARROW && tok.kind != TOK_DOT) {
+                    set_rhs_last_pointer_info (pointer_depth - subscript_count + 1, elem_size);
+                }
                 
                 /*
                  * Address-of must consume a member chain that follows a
