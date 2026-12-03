@@ -10006,8 +10006,8 @@ static int emit_parse_postfix_subscript_scaled_address_ex_to_reg_now (const char
             
             if (pointer_depth > 0) {
             
-                elem_size = pointer_depth > 1 ? (DATA_PTR & 0x1f) : index_step_size (scalar_size);
                 pointer_depth--;
+                elem_size = pointer_depth > 1 ? (DATA_PTR & 0x1f) : index_step_size (scalar_size);
             
             }
         
