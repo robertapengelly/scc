@@ -1969,6 +1969,47 @@ static void parse_number (struct token *tok) {
 static int tok_index = 0;
 struct token tok = { 0 };
 
+int token_condition_needs_expression (void) {
+
+    enum token_kind kind = tok.kind;
+    
+    int parens = 0, brackets = 0;
+    long i = tok_index;
+    
+    for (;;) {
+    
+        if (!parens && !brackets) {
+        
+            if (kind == TOK_QMARK) {
+                return 1;
+            }
+            
+            if (kind == TOK_RPAREN || kind == TOK_SEMI || kind == TOK_COLON || kind == TOK_EOF) {
+                return 0;
+            }
+        
+        }
+        
+        if (kind == TOK_LPAREN) {
+            parens++;
+        } else if (kind == TOK_RPAREN) {
+            parens--;
+        } else if (kind == TOK_LBRACK) {
+            brackets++;
+        } else if (kind == TOK_RBRACK) {
+            brackets--;
+        }
+        
+        if (!vec_tokens || i >= vec_tokens->length) {
+            return -1;
+        }
+        
+        kind = ((struct token *) vec_tokens->data[i++])->kind;
+    
+    }
+
+}
+
 void unget_token (struct token *saved_tok) {
 
     if (tok_index > 0) {

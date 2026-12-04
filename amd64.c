@@ -29612,10 +29612,25 @@ static void emit_load_assignment_rhs_expression_to_reg (const char *reg) {
                 emit_load_assignment_compare_expression_to_reg (reg);
             }
             
+            while (tok.kind == TOK_LOGAND) {
+            
+                emit_test_reg_jump_zero_now (reg, false_label);
+                get_token ();
+                
+                if (!emit_load_floating_comparison_to_reg_now (reg, 1)) {
+                    emit_load_assignment_compare_expression_to_reg (reg);
+                }
+            
+            }
+            
             emit_test_reg_jump_nonzero_now (reg, true_label);
+            
+            emit_statement_label (false_label);
             emit_mov_imm_to_reg_now (reg, 0);
+            
             emit_statement_jump (end_label);
             emit_statement_label (true_label);
+            
             emit_mov_imm_to_reg_now (reg, 1);
             emit_statement_label (end_label);
             
@@ -38717,6 +38732,15 @@ static void emit_statement_jump_if_false (int label) {
         floating_rhs_result_in_eax_bool = 0;
         
         emit_statement_rax_truth_jump_if_false_and_tail (label);
+        return;
+    
+    }
+    
+    if (token_condition_needs_expression ()) {
+    
+        emit_load_assignment_rhs_expression_to_reg ("rax");
+        emit_statement_rax_truth_jump_if_false_and_tail (label);
+        
         return;
     
     }

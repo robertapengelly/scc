@@ -27142,10 +27142,24 @@ static void emit_load_assignment_rhs_expression_to_reg (const char *reg) {
             
             emit_test_reg_jump_nonzero_now (reg, true_label);
             emit_load_assignment_logical_operand_to_reg (reg);
+            
+            while (tok.kind == TOK_LOGAND) {
+            
+                emit_test_reg_jump_zero_now (reg, false_label);
+                get_token ();
+                
+                emit_load_assignment_logical_operand_to_reg (reg);
+            
+            }
+            
             emit_test_reg_jump_nonzero_now (reg, true_label);
+            
+            emit_statement_label (false_label);
             emit_mov_imm_to_reg_now (reg, 0);
+            
             emit_statement_jump (end_label);
             emit_statement_label (true_label);
+            
             emit_mov_imm_to_reg_now (reg, 1);
             emit_statement_label (end_label);
             
@@ -37009,8 +37023,26 @@ static void emit_statement_jump_if_false (int label) {
     
     }
     
+    if (token_condition_needs_expression () > 0 && (current_expression_mentions_64bit_symbol_now () || source_starts_64bit_integer_cast_now (tok.caret) || source_condition_starts_wide_member_now (tok.caret))) {
+    
+        emit_load_assignment_rhs_expression_to_pair ("eax", "edx", rhs_current_operand_is_unsigned_now ());
+        emit_statement_test_pair_jump_if_false ("eax", "edx", label);
+        
+        return;
+    
+    }
+    
     if (tok.kind != TOK_XMARK && (current_expression_mentions_64bit_symbol_now () || source_starts_64bit_integer_cast_now (tok.caret) || source_condition_starts_wide_member_now (tok.caret))) {
         goto wide_condition;
+    }
+    
+    if (token_condition_needs_expression ()) {
+    
+        emit_load_assignment_rhs_expression_to_reg ("eax");
+        emit_statement_eax_truth_jump_if_false_and_tail (label);
+        
+        return;
+    
     }
     
     if (emit_statement_ident_immediate_compare_jump_if_false_now (label)) {

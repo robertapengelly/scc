@@ -162,6 +162,8 @@ extern struct token tok;
 extern int tok_ident;
 
 void get_token (void);
+
+int token_condition_needs_expression (void);
 void unget_token (struct token *saved_tok);
 
 struct punct {
