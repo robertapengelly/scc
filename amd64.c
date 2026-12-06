@@ -13134,6 +13134,8 @@ static void emit_load_deref_reg_now (const char *reg, int size);
 static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg);
 static int emit_parse_postfix_copy_source_address_now (const char *reg, struct local_symbol *src, const char *src_name, const char *name_start, const char *name_caret, unsigned long name_line);
 
+static void emit_scale_reg_by_const_now (const char *reg, int scale);
+
 static void emit_load_postfix_lvalue_address_to_pair_ex_now (const char *lo, const char *hi, int size, int is_unsigned) {
 
     int scalar_size;
@@ -18471,7 +18473,8 @@ static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg) 
     
     const char *current_tag_name;
     
-    int first_member;
+    int last_member_is_floating = 0, last_member_is_array = 0;
+    int last_member_is_unsigned = 0;
     int last_member_size;
     int last_member_pointer_depth;
     int last_member_elem_size;
@@ -18551,7 +18554,7 @@ static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg) 
         emit_load_global_to_reg (reg, name, DATA_PTR);
         
         current_object_size = get_global_symbol_pointed_size (name);
-        current_tag_name = 0;
+        current_tag_name = get_global_symbol_tag_name (name);
     
     } else {
     
@@ -18573,8 +18576,6 @@ static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg) 
      *     movsxd rax, dword ptr [rax]
      * instead of loading the member directly from p + offset.
      */
-    first_member = 1;
-    
     last_member_size = DATA_INT & 0x1f;
     last_member_pointer_depth = 0;
     last_member_elem_size = DATA_INT & 0x1f;
@@ -18589,11 +18590,11 @@ static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg) 
         
         unsigned long member_line;
         
+        int member_is_array = 0, member_is_floating = 0;
         int member_offset = 0;
         int member_size = DATA_INT & 0x1f;
         int member_elem_size = DATA_INT & 0x1f;
         int member_pointer_depth = 0;
-        int member_is_array = 0;
         
         get_token ();
         
@@ -18611,7 +18612,7 @@ static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg) 
         member = xstrdup (tok.ident);
         get_token ();
         
-        if (!find_member_info_ex_bounded (member, current_object_size, current_tag_name, &member_offset, &member_size, &member_elem_size, &member_pointer_depth, &member_is_array, 0)) {
+        if (!find_member_info_ex_bounded (member, current_object_size, current_tag_name, &member_offset, &member_size, &member_elem_size, &member_pointer_depth, &member_is_array, &member_is_floating)) {
         
             report_line_at (get_filename (), member_line, REPORT_ERROR, member_start, member_caret, "unknown member '%s'", member);
             
@@ -18622,7 +18623,7 @@ static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg) 
         
         free (member);
         
-        if (!first_member && member_op == TOK_ARROW) {
+        if (member_op == TOK_ARROW) {
             emit_load_deref_reg_now (reg, DATA_PTR);
         }
         
@@ -18636,18 +18637,76 @@ static int emit_load_parenthesized_indirect_member_to_reg_now (const char *reg) 
         
         }
         
-        current_object_size = member_size;
+        current_object_size = member_pointer_depth > 0 ? member_elem_size : member_size;
         current_tag_name = last_found_member_tag_name;
         
         last_member_size = member_size;
         last_member_pointer_depth = member_pointer_depth;
         last_member_elem_size = member_elem_size;
-        
-        first_member = 0;
+        last_member_is_unsigned = last_found_member_is_unsigned;
+        last_member_is_floating = member_is_floating;
+        last_member_is_array = member_is_array;
     
     }
     
-    emit_load_deref_reg_now (reg, last_member_size);
+    if (is_assignment_operator (tok.kind)) {
+    
+        enum token_kind op = tok.kind;
+        
+        if (last_member_is_array || last_member_is_floating || (!last_member_pointer_depth && current_tag_name) || last_member_size > (DATA_PTR & 0x1f)) {
+        
+            report_line_at (get_filename (), name_line, REPORT_ERROR, name_start, name_caret, "indirect member assignment expression not implemented");
+            get_token ();
+            emit_load_assignment_rhs_expression_to_reg (reg);
+            
+            return 1;
+        
+        }
+        
+        emit_push_reg_now (reg);
+        get_token ();
+        
+        if (op == TOK_ASSIGN) {
+            emit_load_assignment_rhs_expression_to_reg ("rax");
+        } else {
+        
+            emit_load_deref_reg_ex_now (reg, last_member_size, last_member_is_unsigned);
+            emit_push_reg_now (reg);
+            
+            emit_load_assignment_rhs_expression_to_reg ("rdx");
+            emit_pop_reg_now ("rax");
+            
+            if ((op == TOK_PLUSEQ || op == TOK_MINUSEQ) && last_member_pointer_depth > 0) {
+                emit_scale_reg_by_const_now ("rdx", last_member_pointer_depth > 1 ? (DATA_PTR & 0x1f) : index_step_size (last_member_elem_size));
+            }
+            
+            emit_assignment_binary_op (op, last_member_is_unsigned || last_member_pointer_depth > 0);
+        
+        }
+        
+        emit_pop_reg_now ("rcx");
+        
+        emit_store_reg_to_deref_reg_now ("rcx", "rax", last_member_size);
+        emit_apply_integer_cast_to_reg_now ("rax", last_member_size, last_member_is_unsigned);
+        
+        if (last_member_size == (DATA_INT & 0x1f) && state->ofp) {
+        
+            if (state->syntax & ASM_SYNTAX_INTEL) {
+                fprintf (state->ofp, last_member_is_unsigned ? "    mov eax, eax\n" : "    movsxd rax, eax\n");
+            } else {
+                fprintf (state->ofp, last_member_is_unsigned ? "    movl %%eax, %%eax\n" : "    movslq %%eax, %%rax\n");
+            }
+        
+        }
+        
+        emit_mov_reg_to_reg_now (reg, "rax");
+    
+    } else {
+        emit_load_deref_reg_now (reg, last_member_size);
+    }
+    
+    postfix_member_seen = 0;
+    rhs_last_scalar_is_unsigned = last_member_is_unsigned;
     
     if (last_member_pointer_depth > 0) {
         set_rhs_last_pointer_info (last_member_pointer_depth, last_member_elem_size);
@@ -19538,14 +19597,13 @@ static int emit_store_to_deref_parenthesized_deref_postfix_incdec_now (const cha
     
     emit_load_assignment_rhs_expression_to_reg (reg);
     emit_pop_reg_now ("rdx");
+    
     emit_store_reg_to_deref_reg_now ("rdx", reg, store_size);
     
     free (name);
     return 1;
 
 }
-
-static void emit_scale_reg_by_const_now (const char *reg, int scale);
 
 static int source_starts_deref_assignment_at_now (const char *p) {
 
