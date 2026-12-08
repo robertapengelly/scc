@@ -8701,6 +8701,8 @@ static void parse_block (void) {
                         
                         } else {
                         
+                            int element_field_count = !declarator_is_pointer && parsed_type_is_aggregate ? aggregate_initializer_value_field_count (parsed_field_sizes, parsed_field_count) : 0;
+                            
                             {
                             
                                 int saved_accept_symbol_addresses = global_initializer_accept_symbol_addresses;
@@ -8709,7 +8711,7 @@ static void parse_block (void) {
                                 if (!declarator_has_array && !declarator_is_pointer && parsed_type_is_aggregate && tok.kind == TOK_LBRACE) {
                                     parse_global_designated_initializer_values (init_values, init_symbols, MAX_AGG_FIELDS, &init_value_count, parsed_type_size, parsed_type_tag_name, object_fields, object_field_count);
                                 } else if (declarator_has_array && !declarator_is_pointer && parsed_type_is_aggregate && parsed_field_count > 0 && tok.kind == TOK_LBRACE) {
-                                    parse_global_initializer_values_padded_elements (init_values, init_symbols, MAX_AGG_FIELDS, &init_value_count, aggregate_initializer_value_field_count (parsed_field_sizes, parsed_field_count));
+                                    parse_global_initializer_values_padded_elements (init_values, init_symbols, MAX_AGG_FIELDS, &init_value_count, element_field_count);
                                 } else {
                                     parse_global_initializer_values (init_values, init_symbols, MAX_AGG_FIELDS, &init_value_count);
                                 }
@@ -8720,8 +8722,8 @@ static void parse_block (void) {
                             
                             if (declarator_has_array && declarator_array_unsized) {
                             
-                                if (parsed_type_is_aggregate && object_field_count > 0) {
-                                    declarator_array_count = (init_value_count + object_field_count - 1) / object_field_count;
+                                if (element_field_count > 0) {
+                                    declarator_array_count = (init_value_count + element_field_count - 1) / element_field_count;
                                 } else {
                                     declarator_array_count = init_value_count;
                                 }
@@ -41277,6 +41279,8 @@ static void parse_external_after_type (void) {
             
             } else {
             
+                int element_field_count = !declarator_is_pointer && parsed_type_is_aggregate ? aggregate_initializer_value_field_count (parsed_field_sizes, parsed_field_count) : 0;
+                
                 {
                 
                     int saved_accept_symbol_addresses = global_initializer_accept_symbol_addresses;
@@ -41285,7 +41289,7 @@ static void parse_external_after_type (void) {
                     if (!declarator_has_array && !declarator_is_pointer && parsed_type_is_aggregate && tok.kind == TOK_LBRACE) {
                         parse_global_designated_initializer_values (init_values, init_symbols, MAX_GLOBAL_INIT_FIELDS, &init_value_count, parsed_type_size, parsed_type_tag_name, object_fields, object_field_count);
                     } else if (declarator_has_array && !declarator_is_pointer && parsed_type_is_aggregate && parsed_field_count > 0 && tok.kind == TOK_LBRACE) {
-                        parse_global_initializer_values_padded_elements (init_values, init_symbols, MAX_GLOBAL_INIT_FIELDS, &init_value_count, aggregate_initializer_value_field_count (parsed_field_sizes, parsed_field_count));
+                        parse_global_initializer_values_padded_elements (init_values, init_symbols, MAX_GLOBAL_INIT_FIELDS, &init_value_count, element_field_count);
                     } else {
                         parse_global_initializer_values (init_values, init_symbols, MAX_GLOBAL_INIT_FIELDS, &init_value_count);
                     }
@@ -41296,8 +41300,8 @@ static void parse_external_after_type (void) {
                 
                 if (decl_has_array && decl_array_unsized) {
                 
-                    if (parsed_type_is_aggregate && object_field_count > 0) {
-                        decl_array_count = (init_value_count + object_field_count - 1) / object_field_count;
+                    if (element_field_count > 0) {
+                        decl_array_count = (init_value_count + element_field_count - 1) / element_field_count;
                     } else {
                         decl_array_count = init_value_count;
                     }
