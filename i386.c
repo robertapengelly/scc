@@ -11104,7 +11104,7 @@ static int source_starts_integer_cast_size_now (const char *p, int *out_size, in
             }
             
             if (size == DATA_NONE) {
-                size = saw_long >= 2 ? (DATA_LLONG & 0x1f) : (saw_long ? (DATA_LONG & 0x1f) : (DATA_INT & 0x1f));
+                size = (saw_long >= 2 || (saw_long && state->long64)) ? (DATA_LLONG & 0x1f) : (saw_long ? (DATA_LONG & 0x1f) : (DATA_INT & 0x1f));
             }
             
             if (out_size) {
@@ -24795,6 +24795,10 @@ static void emit_call_pointer_in_reg_now (const char *fn_reg, const char *result
                 
                     arg_bytes = DATA_LLONG & 0x1f;
                     emit_load_assignment_rhs_expression_to_pair ("eax", "edx", rhs_current_operand_is_unsigned_now ());
+                    
+                    if (!rhs_last_expression_is_wide) {
+                        arg_bytes = DATA_PTR;
+                    }
                 
                 } else {
                 
@@ -25197,7 +25201,7 @@ static int current_argument_starts_64bit_integer_now (void) {
         return 1;
     }
     
-    return source_starts_64bit_integer_cast_now (tok.start) || source_starts_64bit_integer_cast_now (tok.caret) || source_argument_mentions_long_long_constant_now (tok.start) || source_argument_mentions_long_long_constant_now (tok.caret);
+    return source_starts_64bit_integer_cast_now (tok.caret) || source_argument_mentions_long_long_constant_now (tok.caret);
 
 }
 
@@ -26731,6 +26735,77 @@ static int emit_load_floating_comparison_to_reg_now (const char *reg, int logica
 
 }
 
+static void emit_statement_cmp64_to_eax (enum token_kind op, int is_unsigned);
+
+static int emit_compare_scalar_wide_rhs_now (enum token_kind op, int lhs_unsigned, const char *reg) {
+
+    int rhs_unsigned, cast_size, cast_unsigned;
+    int old_stop, wide;
+    
+    struct token *saved_tok;
+    rhs_unsigned = rhs_current_operand_is_unsigned_now ();
+    
+    if (source_starts_integer_cast_size_now (tok.caret, &cast_size, &cast_unsigned) && cast_size == (DATA_LLONG & 0x1f)) {
+        rhs_unsigned = cast_unsigned;
+    } else if (tok.kind == TOK_LPAREN || tok.kind == TOK_PLUS || tok.kind == TOK_MINUS || tok.kind == TOK_TILDE) {
+    
+        saved_tok = clone_current_token_now ();
+        get_token ();
+        
+        wide = current_token_is_64bit_integer_value_now ();
+        rhs_unsigned = rhs_current_operand_is_unsigned_now ();
+        
+        if (source_starts_integer_cast_size_now (tok.caret, &cast_size, &cast_unsigned) && cast_size == (DATA_LLONG & 0x1f)) {
+        
+            wide = 1;
+            rhs_unsigned = cast_unsigned;
+        
+        }
+        
+        unget_token (saved_tok);
+        
+        if (!wide) {
+            return 0;
+        }
+    
+    } else if (!current_token_is_64bit_integer_value_now ()) {
+        return 0;
+    }
+    
+    emit_preserve_assignment64_regs (op);
+    emit_extend_pair_high_from_low ("eax", "edx", DATA_INT & 0x1f, lhs_unsigned);
+    
+    emit_push_reg_now ("eax");
+    emit_push_reg_now ("edx");
+    
+    old_stop = assignment64_stop_before_condition_operator;
+    assignment64_stop_before_condition_operator = 1;
+    
+    emit_load_assignment_rhs_expression_to_pair ("eax", "edx", rhs_unsigned);
+    assignment64_stop_before_condition_operator = old_stop;
+    
+    emit_mov_reg_to_reg_now ("ebx", "eax");
+    emit_mov_reg_to_reg_now ("ecx", "edx");
+    
+    emit_pop_reg_now ("edx");
+    emit_pop_reg_now ("eax");
+    
+    emit_statement_cmp64_to_eax (op, rhs_unsigned);
+    emit_restore_assignment64_regs (op);
+    
+    if (strcmp (reg, "eax") != 0) {
+        emit_mov_reg_to_reg_now (reg, "eax");
+    }
+    
+    clear_rhs_last_pointer_info ();
+    
+    postfix_member_seen = 0;
+    rhs_last_scalar_is_unsigned = 0;
+    
+    return 1;
+
+}
+
 static void emit_load_assignment_compare_expression_to_reg (const char *reg) {
 
     int64_s rhs_enum_value;
@@ -26837,6 +26912,10 @@ static void emit_load_assignment_compare_expression_to_reg (const char *reg) {
             
             return;
         
+        }
+        
+        if (!lhs_pointer_depth && emit_compare_scalar_wide_rhs_now (op, is_unsigned, reg)) {
+            return;
         }
         
         emit_push_reg_now ("eax");
@@ -27363,8 +27442,6 @@ static void emit_load_assignment_rhs_expression_to_reg (const char *reg) {
 
 }
 
-static void emit_statement_cmp64_to_eax (enum token_kind op, int is_unsigned);
-
 static int is_assignment64_condition_stop_operator (enum token_kind k) {
 
     return  k == TOK_LESS || k == TOK_LTEQ || k == TOK_GREATER ||
@@ -27567,6 +27644,8 @@ static void emit_assignment64_compare_op_to_pair_now (enum token_kind op, const 
 static void emit_load_assignment_rhs_expression_to_pair_prec_internal (const char *lo, const char *hi, int is_unsigned, int min_prec) {
 
     enum token_kind op;
+    
+    int cast_size, result_is_wide = 1;
     int prec;
     int result_unsigned = is_unsigned;
     
@@ -27578,9 +27657,15 @@ static void emit_load_assignment_rhs_expression_to_pair_prec_internal (const cha
         int64_s v = const64_from_current_foldable_expr ();
         emit_load_const64_to_pair_now (lo, hi, v);
         
+        rhs_last_expression_is_wide = 1;
         rhs_last_scalar_is_unsigned = is_unsigned;
+        
         return;
     
+    }
+    
+    if (source_starts_integer_cast_size_now (tok.caret, &cast_size, 0) && cast_size < (DATA_LLONG & 0x1f)) {
+        result_is_wide = 0;
     }
     
     emit_load_assignment_rhs_to_pair (lo, hi);
@@ -27670,18 +27755,26 @@ static void emit_load_assignment_rhs_expression_to_pair_prec_internal (const cha
         if (op == TOK_LOGAND || op == TOK_LOGOR) {
         
             emit_assignment64_logical_op_to_pair_now (op, lo, hi);
+            
             result_unsigned = 0;
+            result_is_wide = 0;
+            
             current_pair_is_eax_edx = result_pair_is_eax_edx;
         
         } else if (is_value_compare_operator (op)) {
         
             emit_assignment64_compare_op_to_pair_now (op, lo, hi, is_unsigned);
+            
             result_unsigned = 0;
+            result_is_wide = 0;
+            
             current_pair_is_eax_edx = result_pair_is_eax_edx;
         
         } else {
         
             emit_assignment_binary_op64 (op, is_unsigned);
+            result_is_wide = 1;
+            
             current_pair_is_eax_edx = 1;
         
         }
@@ -27781,7 +27874,7 @@ static void emit_load_assignment_rhs_expression_to_pair_prec_internal (const cha
     
     } else {
     
-        rhs_last_expression_is_wide = 1;
+        rhs_last_expression_is_wide = result_is_wide;
         rhs_last_scalar_is_unsigned = result_unsigned;
     
     }
@@ -33706,6 +33799,8 @@ static int statement_condition_emit_logical_tail (int label);
 static void emit_statement_jump_if_false (int label);
 static int emit_statement_cmp_eax_edx_jump_if_false_and_tail (enum token_kind op, int is_unsigned, int label);
 
+static void emit_statement_eax_truth_jump_if_false_and_tail (int label);
+
 static int source_condition_tail_end_now (const char *p) {
 
     if (!p) {
@@ -34414,6 +34509,13 @@ static int emit_statement_ident_immediate_compare_jump_if_false_now (int label) 
     rhs_report_caret = tok.report_caret;
     
     rhs_last_explicit_integer_cast_signedness = -1;
+    
+    if (emit_compare_scalar_wide_rhs_now (op, is_unsigned, "eax")) {
+    
+        emit_statement_eax_truth_jump_if_false_and_tail (label);
+        return 1;
+    
+    }
     
     if (rhs_current_operand_is_unsigned_now ()) {
         is_unsigned = 1;
@@ -37827,6 +37929,13 @@ wide_condition:
     
         op = tok.kind;
         get_token ();
+        
+        if (emit_compare_scalar_wide_rhs_now (op, is_unsigned, "eax")) {
+        
+            emit_statement_eax_truth_jump_if_false_and_tail (label);
+            return;
+        
+        }
         
         if (rhs_current_operand_is_unsigned_now ()) {
             is_unsigned = 1;
