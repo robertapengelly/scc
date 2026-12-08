@@ -17939,7 +17939,9 @@ static int emit_parse_postfix_copy_source_address_now (const char *reg, struct l
              */
             postfix_member_seen = 1;
             postfix_member_pointer_depth = member_pointer_depth + (member_is_array ? 1 : 0);
+            
             member_scalar_size = last_found_member_scalar_elem_size;
+            
             postfix_member_pointed_size = member_elem_size;
             postfix_member_offset = member_offset;
             postfix_member_size = member_size;
@@ -29892,98 +29894,38 @@ static void emit_assignment64_bool_result_to_pair_now (const char *lo, const cha
 
 }
 
-static void emit_assignment64_logical_op_to_pair_now (enum token_kind op, const char *lo, const char *hi) {
+static int assignment64_operator_precedence_now (enum token_kind op) {
 
-    int true_label;
-    int false_label;
-    int rhs_label;
-    int end_label;
+    int prec = arithmetic_operator_precedence_now (op);
     
-    if (!state->ofp) {
-        return;
+    if (assignment64_stop_before_condition_operator && is_assignment64_condition_stop_operator (op)) {
+        return 0;
     }
     
-    true_label = anon_label++;
-    false_label = anon_label++;
-    rhs_label = anon_label++;
-    end_label = anon_label++;
+    switch (op) {
     
-    /*
-     * AMD64 scalar 64-bit values and pointers live in one register.
-     * The old pair truth test treated RDX/RCX as a high word, but those
-     * registers are often just stale scratch values after loading a pointer.
-     * That made NULL pointers test true and let mem_init dereference 0.
-     */
-    if (state->syntax & ASM_SYNTAX_INTEL) {
-    
-        fprintf (state->ofp, "    test rax, rax\n");
+        case TOK_LOGOR:
         
-        if (op == TOK_LOGOR) {
+            return 1;
         
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), true_label);
-            fprintf (state->ofp, "    test rbx, rbx\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), true_label);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jmp L%d\n" : "    jmp .L%d\n"), false_label);
+        case TOK_LOGAND:
         
-        } else {
+            return 2;
         
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jz L%d\n" : "    jz .L%d\n"), false_label);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jmp L%d\n" : "    jmp .L%d\n"), rhs_label);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), rhs_label);
-            fprintf (state->ofp, "    test rbx, rbx\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jz L%d\n" : "    jz .L%d\n"), false_label);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jmp L%d\n" : "    jmp .L%d\n"), true_label);
+        case TOK_EQEQ:       case TOK_NOTEQ:
         
-        }
+            return 6;
         
-        fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), false_label);
-        fprintf (state->ofp, "    xor rax, rax\n");
-        fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jmp L%d\n" : "    jmp .L%d\n"), end_label);
-        fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), true_label);
-        fprintf (state->ofp, "    mov eax, 1\n");
-        fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), end_label);
-    
-    } else {
-    
-        fprintf (state->ofp, "    testq %%rax, %%rax\n");
-        fprintf (state->ofp, op == TOK_LOGOR ? "    jnz .L%d\n" : "    jnz .L%d\n", op == TOK_LOGOR ? true_label : end_label);
+        case TOK_LESS:       case TOK_LTEQ:
+        case TOK_GREATER:    case TOK_GTEQ:
         
-        if (op == TOK_LOGOR) {
+            return 7;
         
-            fprintf (state->ofp, "    jnz .L%d\n", true_label);
-            fprintf (state->ofp, "    testq %%rbx, %%rbx\n");
-            fprintf (state->ofp, "    jnz .L%d\n", true_label);
-            fprintf (state->ofp, "    jmp .L%d\n", false_label);
+        default:
         
-        } else {
-        
-            fprintf (state->ofp, "    jz .L%d\n", false_label);
-            fprintf (state->ofp, "    jmp .L%d\n", rhs_label);
-            fprintf (state->ofp, ".L%d:\n", rhs_label);
-            fprintf (state->ofp, "    testq %%rbx, %%rbx\n");
-            fprintf (state->ofp, "    jz .L%d\n", false_label);
-            fprintf (state->ofp, "    jmp .L%d\n", true_label);
-        
-        }
-        
-        fprintf (state->ofp, ".L%d:\n", false_label);
-        fprintf (state->ofp, "    xor %%rax, %%rax\n");
-        fprintf (state->ofp, "    jmp .L%d\n", end_label);
-        fprintf (state->ofp, ".L%d:\n", true_label);
-        fprintf (state->ofp, "    mov $1, %%eax\n");
-        fprintf (state->ofp, ".L%d:\n", end_label);
+            return prec ? prec + (prec <= 3 ? 2 : 4) : 0;
     
     }
-    
-    anon_label++;
-    emit_assignment64_bool_result_to_pair_now (lo, hi);
-
-}
-
-static void emit_assignment64_compare_op_to_pair_now (enum token_kind op, const char *lo, const char *hi, int is_unsigned) {
-
-    emit_statement_cmp64_to_rax (op, is_unsigned);
-    emit_assignment64_bool_result_to_pair_now (lo, hi);
 
 }
 
@@ -29991,27 +29933,66 @@ static void emit_load_assignment64_binary_expression_prec_to_pair (const char *l
 
     emit_load_assignment_rhs_to_pair (lo, hi);
     
-    while (is_arithmetic_binary_operator (tok.kind) && arithmetic_operator_precedence_now (tok.kind) >= min_prec) {
+    while (assignment64_operator_precedence_now (tok.kind) >= min_prec) {
     
         enum token_kind op = tok.kind;
-        int prec = arithmetic_operator_precedence_now (op);
+        int prec = assignment64_operator_precedence_now (op);
         
         get_token ();
         
-        if (strcmp (lo, "rax") != 0) {
-            emit_mov_reg_to_reg_now ("rax", lo);
-        }
+        if (op == TOK_LOGAND || op == TOK_LOGOR) {
         
-        emit_push_reg_now ("rax");
-        emit_load_assignment64_binary_expression_prec_to_pair ("rbx", "rcx", is_unsigned, prec + 1);
-        emit_pop_reg_now ("rax");
+            int short_label = anon_label++;
+            int end_label = anon_label++;
+            
+            if (op == TOK_LOGAND) {
+                emit_test_reg_jump_zero_now (lo, short_label);
+            } else {
+                emit_test_reg_jump_nonzero_now (lo, short_label);
+            }
+            
+            emit_load_assignment64_binary_expression_prec_to_pair (lo, hi, is_unsigned, prec + 1);
+            
+            if (op == TOK_LOGAND) {
+                emit_test_reg_jump_zero_now (lo, short_label);
+            } else {
+                emit_test_reg_jump_nonzero_now (lo, short_label);
+            }
+            
+            emit_mov_imm_to_reg_now (lo, op == TOK_LOGAND);
+            emit_statement_jump (end_label);
+            emit_statement_label (short_label);
+            emit_mov_imm_to_reg_now (lo, op == TOK_LOGOR);
+            emit_statement_label (end_label);
+            emit_mov_imm_to_reg_now (hi, 0);
         
-        emit_preserve_assignment64_regs (op);
-        emit_assignment_binary_op64 (op, is_unsigned);
-        emit_restore_assignment64_regs (op);
+        } else {
         
-        if (strcmp (lo, "rax") != 0) {
-            emit_mov_reg_to_reg_now (lo, "rax");
+            if (strcmp (lo, "rax") != 0) {
+                emit_mov_reg_to_reg_now ("rax", lo);
+            }
+            
+            emit_push_reg_now ("rax");
+            
+            emit_load_assignment64_binary_expression_prec_to_pair ("rbx", "rcx", is_unsigned, prec + 1);
+            emit_pop_reg_now ("rax");
+            
+            emit_preserve_assignment64_regs (op);
+            
+            if (is_value_compare_operator (op)) {
+                emit_statement_cmp64_to_rax (op, is_unsigned);
+            } else {
+                emit_assignment_binary_op64 (op, is_unsigned);
+            }
+            
+            emit_restore_assignment64_regs (op);
+            
+            if (is_value_compare_operator (op)) {
+                emit_assignment64_bool_result_to_pair_now (lo, hi);
+            } else if (strcmp (lo, "rax") != 0) {
+                emit_mov_reg_to_reg_now (lo, "rax");
+            }
+        
         }
     
     }
@@ -30020,11 +30001,6 @@ static void emit_load_assignment64_binary_expression_prec_to_pair (const char *l
 
 static void emit_load_assignment_rhs_expression_to_pair (const char *lo, const char *hi, int is_unsigned) {
 
-    enum token_kind op;
-    
-    int result_pair_is_rax_rdx = (strcmp (lo, "rax") == 0 && strcmp (hi, "rdx") == 0);
-    int current_pair_is_rax_rdx = result_pair_is_rax_rdx;
-    
     if (current_integer_expr_is_foldable_now ()) {
     
         int64_s v = const64_from_current_foldable_expr ();
@@ -30036,94 +30012,6 @@ static void emit_load_assignment_rhs_expression_to_pair (const char *lo, const c
     
     emit_load_assignment64_binary_expression_prec_to_pair (lo, hi, is_unsigned, 1);
     
-    while (is_assignment64_condition_stop_operator (tok.kind) && !(assignment64_stop_before_condition_operator && is_assignment64_condition_stop_operator (tok.kind))) {
-    
-        op = tok.kind;
-        get_token ();
-        
-        if (!current_pair_is_rax_rdx) {
-        
-            emit_mov_reg_to_reg_now ("rax", lo);
-            emit_mov_reg_to_reg_now ("rdx", hi);
-            
-            current_pair_is_rax_rdx = 1;
-        
-        }
-        
-        emit_preserve_assignment64_regs (op);
-        
-        /*
-         * The right operand of a 64-bit shift is a plain integer shift
-         * count, not a 64-bit value.  Loading it through the 64-bit primary
-         * path loses precedence for cases such as:
-         *
-         *     ((address_type)1) << (CHAR_BIT * rel->howto->size)
-         *
-         * Worse, the RHS loader uses EAX internally for nested expressions;
-         * preserve the 64-bit LHS in EDX:EAX while the count is evaluated
-         * into EBX.
-         */
-        if (op == TOK_LSH || op == TOK_RSH || op == TOK_LSHEQ || op == TOK_RSHEQ) {
-        
-            /*
-             * AMD64 64-bit scalar expressions live in RAX, not RDX:RAX.
-             * Keep only the real left operand while the shift count is parsed.
-             */
-            emit_push_reg_now ("rax");
-            emit_load_assignment_binary_expression_to_reg ("rbx");
-            
-            if (state->syntax & ASM_SYNTAX_INTEL) {
-                fprintf (state->ofp, "    xor rcx, rcx\n");
-            } else {
-                fprintf (state->ofp, "    xorq %%rcx, %%rcx\n");
-            }
-            
-            emit_pop_reg_now ("rax");
-        
-        } else {
-        
-            /*
-             * Native AMD64 64-bit binary ops use RAX and RBX.  Do not route
-             * the RHS through RAX:RDX and then copy RDX into RCX; that is the
-             * old i386 pair model leaking into the AMD64 backend.
-             */
-            emit_push_reg_now ("rax");
-            
-            emit_load_assignment64_binary_expression_prec_to_pair ("rbx", "rcx", is_unsigned, 1);
-            emit_pop_reg_now ("rax");
-        
-        }
-        
-        if (op == TOK_LOGAND || op == TOK_LOGOR) {
-        
-            emit_assignment64_logical_op_to_pair_now (op, lo, hi);
-            current_pair_is_rax_rdx = result_pair_is_rax_rdx;
-        
-        } else if (is_value_compare_operator (op)) {
-        
-            emit_assignment64_compare_op_to_pair_now (op, lo, hi, is_unsigned);
-            current_pair_is_rax_rdx = result_pair_is_rax_rdx;
-        
-        } else {
-        
-            emit_assignment_binary_op64 (op, is_unsigned);
-            current_pair_is_rax_rdx = 1;
-        
-        }
-        
-        emit_restore_assignment64_regs (op);
-    
-    }
-    
-    if (current_pair_is_rax_rdx && !result_pair_is_rax_rdx) {
-    
-        emit_mov_reg_to_reg_now (lo, "rax");
-        emit_mov_reg_to_reg_now (hi, "rdx");
-        
-        current_pair_is_rax_rdx = 0;
-    
-    }
-    
     if (tok.kind == TOK_QMARK) {
     
         int false_label = anon_label++;
@@ -30131,31 +30019,9 @@ static void emit_load_assignment_rhs_expression_to_pair (const char *lo, const c
         
         get_token ();
         
-        if (state->ofp) {
-        
-            if (state->syntax & ASM_SYNTAX_INTEL) {
-            
-                fprintf (state->ofp, "    test %s, %s\n", hi, hi);
-                fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), false_label + 2);
-                fprintf (state->ofp, "    test %s, %s\n", lo, lo);
-                fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jz L%d\n" : "    jz .L%d\n"), false_label);
-                fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), false_label + 2);
-            
-            } else {
-            
-                fprintf (state->ofp, "    testq %%%s, %%%s\n", hi, hi);
-                fprintf (state->ofp, "    jnz .L%d\n", false_label + 2);
-                fprintf (state->ofp, "    testq %%%s, %%%s\n", lo, lo);
-                fprintf (state->ofp, "    jz .L%d\n", false_label);
-                fprintf (state->ofp, ".L%d:\n", false_label + 2);
-            
-            }
-        
-        }
-        
-        anon_label++;
-        
+        emit_test_reg_jump_zero_now (lo, false_label);
         emit_load_assignment_rhs_expression_to_pair (lo, hi, is_unsigned);
+        
         expect (TOK_COLON, ":");
         
         emit_statement_jump (end_label);
