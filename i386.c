@@ -53,6 +53,8 @@ static int rhs_last_pointer_depth = 0;
 static int rhs_last_pointed_size = 0;
 static int rhs_deref_cast_operand = 0;
 
+static int rhs_last_pointer_base_is_unsigned = 0;
+static int rhs_last_pointer_base_size = 0;
 static int rhs_last_expression_is_void = 0;
 static int rhs_allow_void_function_value = 0;
 
@@ -101,7 +103,9 @@ static int pending_cast_subscript_is_unsigned = -1;
 static void set_rhs_last_pointer_info (int depth, int size) {
 
     rhs_last_pointer_depth = depth;
-    rhs_last_pointed_size = depth > 1 ? DATA_PTR : (size > 0 ? size : (DATA_INT & 0x1f));
+    rhs_last_pointer_base_size = size > 0 ? size : (DATA_INT & 0x1f);
+    rhs_last_pointed_size = depth > 1 ? DATA_PTR : rhs_last_pointer_base_size;
+    rhs_last_pointer_base_is_unsigned = 0;
 
 }
 
@@ -109,6 +113,8 @@ static void clear_rhs_last_pointer_info (void) {
 
     rhs_last_pointer_depth = 0;
     rhs_last_pointed_size = 0;
+    rhs_last_pointer_base_size = 0;
+    rhs_last_pointer_base_is_unsigned = 0;
 
 }
 
@@ -10642,6 +10648,7 @@ static int emit_load_prefix_incdec_to_reg_now (const char *reg) {
     
     set_rhs_last_pointer_info (sym ? sym->pointer_depth : get_global_symbol_pointer_depth (name),
         sym ? sym->pointed_size : get_global_symbol_pointed_size (name));
+    rhs_last_pointer_base_is_unsigned = sym ? sym->pointed_is_unsigned : get_global_symbol_pointed_is_unsigned (name);
     
     free (name);
     return 1;
@@ -10787,6 +10794,7 @@ static int emit_load_prefix_incdec_member_to_reg_now (const char *reg) {
         
         set_rhs_last_pointer_info (sym ? sym->pointer_depth : get_global_symbol_pointer_depth (name),
             sym ? sym->pointed_size : get_global_symbol_pointed_size (name));
+        rhs_last_pointer_base_is_unsigned = sym ? sym->pointed_is_unsigned : get_global_symbol_pointed_is_unsigned (name);
         
         free (name);
         return 1;
@@ -18851,12 +18859,14 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
         int deref_size;
         int inner_pointer_depth;
         int inner_pointed_size;
+        int inner_pointed_is_unsigned;
         
         get_token ();
         emit_load_assignment_rhs_to_reg (reg);
         
         inner_pointer_depth = rhs_last_pointer_depth;
-        inner_pointed_size = rhs_last_pointed_size;
+        inner_pointed_size = rhs_last_pointer_base_size;
+        inner_pointed_is_unsigned = rhs_last_pointer_base_is_unsigned;
         
         if (inner_pointer_depth > 1) {
             deref_size = DATA_PTR & 0x1f;
@@ -18866,12 +18876,18 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             deref_size = DATA_INT & 0x1f;
         }
         
-        emit_load_deref_reg_now (reg, deref_size);
+        emit_load_deref_reg_ex_now (reg, deref_size, inner_pointer_depth == 1 && inner_pointed_is_unsigned);
         
         if (inner_pointer_depth > 1) {
+        
             set_rhs_last_pointer_info (inner_pointer_depth - 1, inner_pointed_size);
+            rhs_last_pointer_base_is_unsigned = inner_pointed_is_unsigned;
+        
         } else {
+        
             clear_rhs_last_pointer_info ();
+            rhs_last_scalar_is_unsigned = inner_pointer_depth == 1 && inner_pointed_is_unsigned && deref_size >= (DATA_INT & 0x1f) ? 1 : 0;
+        
         }
         
         return;
@@ -20052,6 +20068,7 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
         int deref_pointer_depth = 0;
         int deref_pointed_size = 0;
         int deref_is_unsigned = 0;
+        int deref_pointed_is_unsigned = 0;
         
         if (emit_load_deref_parenthesized_deref_postfix_incdec_to_reg_now (reg)) {
             return;
@@ -20404,7 +20421,10 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                 emit_load_deref_reg_ex_now (reg, deref_size, lhs_sym->pointer_depth == 1 ? lhs_sym->pointed_is_unsigned : 0);
                 
                 if (lhs_sym->pointer_depth > 1) {
+                
                     set_rhs_last_pointer_info (lhs_sym->pointer_depth - 1, lhs_sym->pointed_size);
+                    rhs_last_pointer_base_is_unsigned = lhs_sym->pointed_is_unsigned;
+                
                 } else {
                     clear_rhs_last_pointer_info ();
                 }
@@ -20447,7 +20467,10 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                 emit_load_deref_reg_ex_now (reg, deref_size, get_global_symbol_pointer_depth (lhs_name) == 1 ? get_global_symbol_pointed_is_unsigned (lhs_name) : 0);
                 
                 if (get_global_symbol_pointer_depth (lhs_name) > 1) {
+                
                     set_rhs_last_pointer_info (get_global_symbol_pointer_depth (lhs_name) - 1, get_global_symbol_pointed_size (lhs_name));
+                    rhs_last_pointer_base_is_unsigned = get_global_symbol_pointed_is_unsigned (lhs_name);
+                
                 } else {
                     clear_rhs_last_pointer_info ();
                 }
@@ -20628,7 +20651,10 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             if (rhs_last_pointer_depth > 1) {
                 deref_size = DATA_PTR;
             } else if (rhs_last_pointer_depth == 1) {
+            
                 deref_size = rhs_last_pointed_size;
+                deref_is_unsigned = rhs_last_pointer_base_is_unsigned;
+            
             }
             
             expect (TOK_RPAREN, ")");
@@ -20814,7 +20840,18 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             }
         
         } else {
+        
             emit_load_assignment_rhs_to_reg (reg);
+            
+            if (rhs_last_pointer_depth > 1) {
+                deref_size = DATA_PTR;
+            } else if (rhs_last_pointer_depth == 1) {
+            
+                deref_size = rhs_last_pointed_size;
+                deref_is_unsigned = rhs_last_pointer_base_is_unsigned;
+            
+            }
+        
         }
         
     dereference_loaded_address:
@@ -20854,13 +20891,17 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
         }
         
         deref_pointer_depth = rhs_last_pointer_depth;
-        deref_pointed_size = rhs_last_pointed_size;
+        deref_pointed_size = rhs_last_pointer_base_size;
+        deref_pointed_is_unsigned = rhs_last_pointer_base_is_unsigned;
         
-        rhs_last_scalar_is_unsigned = deref_is_unsigned ? 1 : 0;
+        rhs_last_scalar_is_unsigned = deref_is_unsigned && deref_size >= (DATA_INT & 0x1f) ? 1 : 0;
         emit_load_deref_reg_ex_now (reg, deref_size, deref_is_unsigned);
         
         if (deref_pointer_depth > 1) {
+        
             set_rhs_last_pointer_info (deref_pointer_depth - 1, deref_pointed_size);
+            rhs_last_pointer_base_is_unsigned = deref_pointed_is_unsigned;
+        
         } else {
             clear_rhs_last_pointer_info ();
         }
@@ -26401,6 +26442,9 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
     int expr_pointer_depth;
     int expr_pointed_size;
     
+    int expr_pointer_base_is_unsigned;
+    int expr_pointer_base_size;
+    
     is_unsigned = rhs_current_operand_is_unsigned_now ();
     emit_load_assignment_rhs_to_reg (reg);
     
@@ -26453,6 +26497,8 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
     
     expr_pointer_depth = rhs_last_pointer_depth;
     expr_pointed_size = rhs_last_pointed_size;
+    expr_pointer_base_size = rhs_last_pointer_base_size;
+    expr_pointer_base_is_unsigned = rhs_last_pointer_base_is_unsigned;
     
     while (is_arithmetic_binary_operator (tok.kind) && arithmetic_operator_precedence_now (tok.kind) >= min_prec) {
         
@@ -26464,6 +26510,8 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
         int lhs_pointed_size;
         int rhs_pointer_depth;
         int rhs_pointed_size;
+        int rhs_pointer_base_size;
+        int rhs_pointer_base_is_unsigned;
         int scale_rhs = 0;
         int scale_lhs = 0;
         
@@ -26499,6 +26547,8 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
         
         rhs_pointer_depth = rhs_last_pointer_depth;
         rhs_pointed_size = rhs_last_pointed_size;
+        rhs_pointer_base_size = rhs_last_pointer_base_size;
+        rhs_pointer_base_is_unsigned = rhs_last_pointer_base_is_unsigned;
         
         if ((op == TOK_PLUS || op == TOK_MINUS) && lhs_pointer_depth > 0 && rhs_pointer_depth == 0) {
             scale_rhs = index_step_size (lhs_pointed_size);
@@ -26527,6 +26577,8 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
         
             expr_pointer_depth = rhs_pointer_depth;
             expr_pointed_size = rhs_pointed_size;
+            expr_pointer_base_size = rhs_pointer_base_size;
+            expr_pointer_base_is_unsigned = rhs_pointer_base_is_unsigned;
         
         } else if (op == TOK_MINUS && lhs_pointer_depth > 0 && rhs_pointer_depth > 0) {
         
@@ -26553,8 +26605,15 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
     }
     
     set_rhs_last_pointer_info (expr_pointer_depth, expr_pointed_size);
-    rhs_last_scalar_is_unsigned = is_unsigned;
     
+    if (expr_pointer_depth > 0) {
+    
+        rhs_last_pointer_base_size = expr_pointer_base_size;
+        rhs_last_pointer_base_is_unsigned = expr_pointer_base_is_unsigned;
+    
+    }
+    
+    rhs_last_scalar_is_unsigned = is_unsigned;
     return is_unsigned;
 
 }
