@@ -17610,6 +17610,7 @@ static int emit_parse_postfix_copy_source_address_now (const char *reg, struct l
     
     const char *current_object_tag_name = 0;
     int current_object_size = 0;
+    int member_scalar_size = 0;
     
     postfix_copy_lvalue_size = DATA_INT & 0x1f;
     postfix_member_pointer_depth = 0;
@@ -17706,6 +17707,13 @@ static int emit_parse_postfix_copy_source_address_now (const char *reg, struct l
             int array_dimensions = 0;
             int subscript_count = 0;
             
+            if (member_seen) {
+            
+                pointer_depth = postfix_member_pointer_depth;
+                scalar_size = member_scalar_size;
+            
+            }
+            
             if (!have_address) {
             
                 if (src) {
@@ -17794,9 +17802,8 @@ static int emit_parse_postfix_copy_source_address_now (const char *reg, struct l
                 postfix_member_size = index_step_size (elem_size);
                 postfix_member_seen = 1;
                 
-                if (postfix_member_pointer_depth > 0) {
-                    postfix_member_pointer_depth--;
-                }
+                postfix_member_pointer_depth = pointer_depth > subscript_count ? pointer_depth - subscript_count : 0;
+                postfix_member_pointed_size = scalar_size;
             
             } else if (pointer_depth > 0 && subscript_count > 0 && pointer_depth + array_dimensions > subscript_count) {
             
@@ -17931,7 +17938,8 @@ static int emit_parse_postfix_copy_source_address_now (const char *reg, struct l
              * leaves the following '(' unconsumed.
              */
             postfix_member_seen = 1;
-            postfix_member_pointer_depth = member_is_array ? 1 : member_pointer_depth;
+            postfix_member_pointer_depth = member_pointer_depth + (member_is_array ? 1 : 0);
+            member_scalar_size = last_found_member_scalar_elem_size;
             postfix_member_pointed_size = member_elem_size;
             postfix_member_offset = member_offset;
             postfix_member_size = member_size;
