@@ -39,6 +39,7 @@ int parsed_type_is_floating = 0;
 int parsed_type_only_qualifiers = 0;
 int parsed_type_is_packed = 0;
 
+int parsed_type_aggregate_alignment = 0;
 int parsed_type_is_aggregate = 0;
 int parsed_type_has_tag = 0;
 
@@ -208,7 +209,7 @@ struct typedef_entry *find_typedef_name (const char *name) {
 
 }
 
-static void update_typedef_name_from_aggregate_tag (const char *name, int size, const int *field_sizes, int field_count) {
+static void update_typedef_name_from_aggregate_tag (const char *name, int size, int alignment, const int *field_sizes, int field_count) {
 
     struct typedef_entry *entry;
     int i;
@@ -223,6 +224,7 @@ static void update_typedef_name_from_aggregate_tag (const char *name, int size, 
         return;
     }
     
+    entry->aggregate_alignment = alignment;
     entry->size = size;
     entry->is_aggregate = 1;
     entry->is_void = 0;
@@ -272,6 +274,7 @@ static void load_aggregate_tag_fields (struct aggregate_tag_entry *entry) {
         return;
     }
     
+    parsed_type_aggregate_alignment = entry->alignment;
     parsed_type_size = entry->size;
     parsed_type_is_aggregate = 1;
     parsed_type_is_void = 0;
@@ -283,7 +286,7 @@ static void load_aggregate_tag_fields (struct aggregate_tag_entry *entry) {
 
 }
 
-static void save_aggregate_tag (const char *name, int is_union, int size, const int *field_sizes, int field_count) {
+static void save_aggregate_tag (const char *name, int is_union, int size, int alignment, const int *field_sizes, int field_count) {
 
     struct aggregate_tag_entry *entry;
     int i;
@@ -306,6 +309,7 @@ static void save_aggregate_tag (const char *name, int is_union, int size, const 
     
     }
     
+    entry->alignment = alignment;
     entry->size = size;
     entry->field_count = 0;
     
@@ -1885,6 +1889,7 @@ int parse_sizeof_value (void) {
     int saved_type_size = parsed_type_size;
     int saved_storage_class = parsed_storage_class;
     int saved_is_aggregate = parsed_type_is_aggregate;
+    int saved_aggregate_alignment = parsed_type_aggregate_alignment;
     int saved_is_void = parsed_type_is_void;
     int saved_is_unsigned = parsed_type_is_unsigned;
     int saved_is_floating = parsed_type_is_floating;
@@ -2124,6 +2129,7 @@ int parse_sizeof_value (void) {
     parsed_type_size = saved_type_size;
     parsed_storage_class = saved_storage_class;
     parsed_type_is_aggregate = saved_is_aggregate;
+    parsed_type_aggregate_alignment = saved_aggregate_alignment;
     parsed_type_is_void = saved_is_void;
     parsed_type_is_unsigned = saved_is_unsigned;
     parsed_type_is_floating = saved_is_floating;
@@ -2236,6 +2242,7 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     int saved_type_size = parsed_type_size;
     int saved_storage_class = parsed_storage_class;
     int saved_is_aggregate = parsed_type_is_aggregate;
+    int saved_aggregate_alignment = parsed_type_aggregate_alignment;
     int saved_is_void = parsed_type_is_void;
     int saved_is_unsigned = parsed_type_is_unsigned;
     int saved_is_floating = parsed_type_is_floating;
@@ -2324,6 +2331,7 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     parsed_type_size = saved_type_size;
     parsed_storage_class = saved_storage_class;
     parsed_type_is_aggregate = saved_is_aggregate;
+    parsed_type_aggregate_alignment = saved_aggregate_alignment;
     parsed_type_is_void = saved_is_void;
     parsed_type_is_unsigned = saved_is_unsigned;
     parsed_type_is_floating = saved_is_floating;
@@ -2781,6 +2789,7 @@ static void load_typedef_name (struct typedef_entry *entry) {
     
         parsed_type_size = DATA_INT & 0x1f;
         
+        parsed_type_aggregate_alignment = 0;
         parsed_type_is_aggregate = 0;
         parsed_type_is_unsigned = 0;
         parsed_type_is_void = 0;
@@ -2797,6 +2806,7 @@ static void load_typedef_name (struct typedef_entry *entry) {
     
     parsed_type_size = entry->size;
     
+    parsed_type_aggregate_alignment = entry->aggregate_alignment;
     parsed_type_is_aggregate = entry->is_aggregate;
     parsed_type_is_unsigned = entry->is_unsigned;
     parsed_type_is_void = entry->is_void;
@@ -3076,6 +3086,7 @@ void parse_type_spec (void) {
     int saw_real_type = 0;
     
     parsed_storage_class = STORAGE_NONE;
+    parsed_type_aggregate_alignment = 0;
     parsed_type_is_aggregate = 0;
     parsed_type_is_unsigned = 0;
     parsed_type_has_tag = 0;
@@ -3416,6 +3427,7 @@ void parse_type_spec (void) {
             
             while (tok.kind != TOK_EOF && tok.kind != TOK_RBRACE) {
             
+                int member_type_align;
                 int member_type_size;
                 int member_type_is_floating;
                 int member_is_aggregate;
@@ -3440,6 +3452,7 @@ void parse_type_spec (void) {
                 parse_type_spec ();
                 
                 member_type_size = parsed_type_size;
+                member_type_align = parsed_type_aggregate_alignment ? parsed_type_aggregate_alignment : type_alignment (member_type_size);
                 member_type_is_floating = parsed_type_is_floating;
                 member_is_aggregate = parsed_type_is_aggregate;
                 member_has_tag = parsed_type_has_tag;
@@ -3455,7 +3468,7 @@ void parse_type_spec (void) {
 
                         int member_init_size = fields_storage_size (member_fields, member_field_count);
                         
-                        int member_align = aggregate_is_packed ? 1 : type_alignment (member_type_size);
+                        int member_align = aggregate_is_packed ? 1 : member_type_align;
                         int member_offset = 0;
                         
                         if (!aggregate_is_packed && member_align > aggregate_align) {
@@ -3543,7 +3556,7 @@ void parse_type_spec (void) {
                         
                         }
                         
-                        member_align = aggregate_is_packed ? 1 : (declarator_is_pointer ? type_alignment (DATA_PTR) : type_alignment (member_type_size));
+                        member_align = aggregate_is_packed ? 1 : (declarator_is_pointer ? type_alignment (DATA_PTR) : member_type_align);
                         
                         if (!aggregate_is_packed && member_align > aggregate_align) {
                             aggregate_align = member_align;
@@ -3784,6 +3797,7 @@ void parse_type_spec (void) {
             }
             
             parsed_type_size = aggregate_size;
+            parsed_type_aggregate_alignment = aggregate_is_packed ? 1 : aggregate_align;
             parsed_type_is_aggregate = 1;
             parsed_type_is_void = 0;
             parsed_type_has_tag = has_tag;
@@ -3827,8 +3841,8 @@ void parse_type_spec (void) {
             
             if (tag_name) {
             
-                save_aggregate_tag (tag_name, is_union, parsed_type_size, parsed_field_sizes, parsed_field_count);
-                update_typedef_name_from_aggregate_tag (tag_name, parsed_type_size, parsed_field_sizes, parsed_field_count);
+                save_aggregate_tag (tag_name, is_union, parsed_type_size, parsed_type_aggregate_alignment, parsed_field_sizes, parsed_field_count);
+                update_typedef_name_from_aggregate_tag (tag_name, parsed_type_size, parsed_type_aggregate_alignment, parsed_field_sizes, parsed_field_count);
             
             }
         
@@ -3994,6 +4008,7 @@ void parse_direct_declarator (char **out_name) {
                         int saved_type_size = parsed_type_size;
                         int saved_storage_class = parsed_storage_class;
                         int saved_is_aggregate = parsed_type_is_aggregate;
+                        int saved_aggregate_alignment = parsed_type_aggregate_alignment;
                         int saved_is_void = parsed_type_is_void;
                         int saved_is_unsigned = parsed_type_is_unsigned;
                         int saved_is_floating = parsed_type_is_floating;
@@ -4088,6 +4103,7 @@ void parse_direct_declarator (char **out_name) {
                         parsed_type_size = saved_type_size;
                         parsed_storage_class = saved_storage_class;
                         parsed_type_is_aggregate = saved_is_aggregate;
+                        parsed_type_aggregate_alignment = saved_aggregate_alignment;
                         parsed_type_is_void = saved_is_void;
                         parsed_type_is_unsigned = saved_is_unsigned;
                         parsed_type_is_floating = saved_is_floating;

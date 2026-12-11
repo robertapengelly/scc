@@ -12,6 +12,8 @@
 #define     DATA_VOID                   4
 
 #define     DATA_PTR                    (state->bits == 64 ? 8 : 4)
+
+extern int parsed_type_aggregate_alignment;
 extern int anonymous_aggregate_owner_id;
 
 extern enum token_kind last_found_member_calling_convention;
@@ -213,6 +215,7 @@ struct aggregate_tag_entry {
     
     int is_union;
     int size;
+    int alignment;
     
     int field_count;
     int field_sizes[MAX_AGG_FIELDS];
@@ -315,6 +318,8 @@ void parse_type_spec (void);
 struct typedef_entry {
 
     char *name;
+    
+    int aggregate_alignment;
     int size;
     
     int is_aggregate;
