@@ -19111,7 +19111,7 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             long saved_declarator_array_count = declarator_array_count;
             long saved_declarator_first_array_count = declarator_first_array_count;
             
-            char *cast_tag_name = 0;
+            const char *cast_tag_name = 0;
             char *cast_name = 0;
             
             int cast_base_size;
@@ -19139,7 +19139,13 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             cast_is_unsigned = parsed_type_is_unsigned;
             
             if (parsed_type_tag_name[0]) {
-                cast_tag_name = xstrdup (parsed_type_tag_name);
+            
+                struct aggregate_tag_entry *entry = find_aggregate_tag (parsed_type_tag_name, parsed_type_has_tag == TOK_UNION);
+                
+                if (entry) {
+                    cast_tag_name = entry->name;
+                }
+            
             }
             
             if (tok.kind != TOK_RPAREN) {
@@ -19203,10 +19209,8 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                 emit_apply_postfix_member_access_to_reg_now (reg);
             }
             
-            postfix_copy_lvalue_tag_name = 0;
-            
-            if (cast_tag_name) {
-                free (cast_tag_name);
+            if (!cast_pointer_depth) {
+                postfix_copy_lvalue_tag_name = 0;
             }
             
             if (tok.kind == TOK_LBRACK) {
@@ -21896,7 +21900,12 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                 }
                 
                 if (dst->is_array || dst->pointer_depth > 0) {
+                
                     set_rhs_last_pointer_info (dst->is_array ? 1 : dst->pointer_depth, dst->is_array ? local_array_pointer_step_size (dst) : dst->pointed_size);
+                    
+                    postfix_copy_lvalue_size = dst->pointed_size;
+                    postfix_copy_lvalue_tag_name = dst->pointed_tag_name;
+                
                 } else {
                     clear_rhs_last_pointer_info ();
                 }
@@ -21906,7 +21915,12 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
                 emit_store_reg_to_global (name, dst_size, reg);
                 
                 if (get_global_symbol_array (name) || get_global_symbol_pointer_depth (name) > 0) {
+                
                     set_rhs_last_pointer_info (get_global_symbol_array (name) ? 1 : get_global_symbol_pointer_depth (name), get_global_symbol_array (name) ? global_array_pointer_step_size (name) : get_global_symbol_pointed_size (name));
+                    
+                    postfix_copy_lvalue_size = get_global_symbol_pointed_size (name);
+                    postfix_copy_lvalue_tag_name = get_global_symbol_tag_name (name);
+                
                 } else {
                     clear_rhs_last_pointer_info ();
                 }
