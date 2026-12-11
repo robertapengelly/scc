@@ -221,7 +221,7 @@ static void update_typedef_name_from_aggregate_tag (const char *name, int is_uni
     
         entry = &typedef_names[i];
         
-        if (entry->tag_kind != (is_union ? TOK_UNION : TOK_STRUCT) || !entry->tag_name || strcmp (entry->tag_name, name) || entry->is_array) {
+        if (entry->is_aggregate || entry->tag_kind != (is_union ? TOK_UNION : TOK_STRUCT) || !entry->tag_name || strcmp (entry->tag_name, name) || entry->is_array) {
             continue;
         }
         
