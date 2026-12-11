@@ -50,10 +50,13 @@ int last_cast_type_object_size = 0;
 int last_cast_type_is_floating = 0;
 int floating_rhs_result_in_eax_bool = 0;
 
+int parsed_type_array_dimensions = 0;
 int parsed_type_is_array_typedef = 0;
 int parsed_type_array_element_size = DATA_NONE;
 
 long parsed_type_array_count = 1;
+long parsed_type_array_first_count = 1;
+long parsed_type_array_last_count = 1;
 
 int declarator_depth = 0;
 int declarator_has_function = 0;
@@ -209,44 +212,28 @@ struct typedef_entry *find_typedef_name (const char *name) {
 
 }
 
-static void update_typedef_name_from_aggregate_tag (const char *name, int size, int alignment, const int *field_sizes, int field_count) {
+static void update_typedef_name_from_aggregate_tag (const char *name, int is_union, int size, int alignment, const int *field_sizes, int field_count) {
 
     struct typedef_entry *entry;
-    int i;
+    int i, j;
     
-    if (!name) {
-        return;
-    }
+    for (i = 0; i < typedef_name_count; i++) {
     
-    entry = find_typedef_name (name);
+        entry = &typedef_names[i];
+        
+        if (entry->tag_kind != (is_union ? TOK_UNION : TOK_STRUCT) || !entry->tag_name || strcmp (entry->tag_name, name) || entry->is_array) {
+            continue;
+        }
+        
+        entry->aggregate_alignment = alignment;
+        entry->size = size;
+        entry->is_aggregate = 1;
+        entry->field_count = 0;
+        
+        for (j = 0; j < field_count && j < MAX_AGG_FIELDS; j++) {
+            entry->field_sizes[entry->field_count++] = field_sizes[j];
+        }
     
-    if (!entry) {
-        return;
-    }
-    
-    entry->aggregate_alignment = alignment;
-    entry->size = size;
-    entry->is_aggregate = 1;
-    entry->is_void = 0;
-    entry->is_array = 0;
-    entry->array_count = 1;
-    entry->array_element_size = DATA_NONE;
-    entry->calling_convention = TOK_EOF;
-    entry->field_count = 0;
-    
-    if (entry->tag_name) {
-    
-        free (entry->tag_name);
-        entry->tag_name = 0;
-    
-    }
-    
-    if (name && *name) {
-        entry->tag_name = xstrdup (name);
-    }
-    
-    for (i = 0; i < field_count && i < MAX_AGG_FIELDS; i++) {
-        entry->field_sizes[entry->field_count++] = field_sizes[i];
     }
 
 }
@@ -278,7 +265,7 @@ static void load_aggregate_tag_fields (struct aggregate_tag_entry *entry) {
     parsed_type_size = entry->size;
     parsed_type_is_aggregate = 1;
     parsed_type_is_void = 0;
-    parsed_type_has_tag = 1;
+    parsed_type_has_tag = entry->is_union ? TOK_UNION : TOK_STRUCT;
     
     for (i = 0; i < entry->field_count; i++) {
         append_parsed_field (entry->field_sizes[i]);
@@ -940,6 +927,10 @@ void parse_declarator (char **out_name) {
     
     if (top_level) {
     
+        if (parsed_type_is_array_typedef) {
+            parsed_type_size = parsed_type_array_count * parsed_type_array_element_size;
+        }
+        
         if (!preserve_pending_params) {
             clear_pending_params ();
         }
@@ -980,14 +971,17 @@ void parse_declarator (char **out_name) {
     
     parse_declarator_inner (out_name);
     
-    if (top_level && parsed_type_is_array_typedef && !declarator_is_pointer && !declarator_has_array && !declarator_has_function) {
+    if (top_level && parsed_type_is_array_typedef && !declarator_is_pointer && !declarator_has_function) {
     
+        if (!declarator_has_array) {
+            declarator_first_array_count = parsed_type_array_first_count;
+        }
+        
         declarator_has_array = 1;
         
-        declarator_array_count = parsed_type_array_count > 0 ? parsed_type_array_count : 1;
-        declarator_first_array_count = declarator_array_count;
-        declarator_last_array_count = declarator_array_count;
-        declarator_array_dimensions = 1;
+        declarator_array_count *= parsed_type_array_count;
+        declarator_last_array_count = parsed_type_array_last_count;
+        declarator_array_dimensions += parsed_type_array_dimensions;
         
         if (parsed_type_array_element_size > 0) {
             parsed_type_size = parsed_type_array_element_size;
@@ -1894,6 +1888,13 @@ int parse_sizeof_value (void) {
     int saved_is_unsigned = parsed_type_is_unsigned;
     int saved_is_floating = parsed_type_is_floating;
     int saved_has_tag = parsed_type_has_tag;
+    int saved_is_array_typedef = parsed_type_is_array_typedef;
+    int saved_array_element_size = parsed_type_array_element_size;
+    long saved_type_array_count = parsed_type_array_count;
+    long saved_type_array_first_count = parsed_type_array_first_count;
+    long saved_type_array_last_count = parsed_type_array_last_count;
+    int saved_type_array_dimensions = parsed_type_array_dimensions;
+    char saved_tag_name[sizeof parsed_type_tag_name];
     int saved_is_inline = parsed_type_is_inline;
     int saved_field_count = parsed_field_count;
     int saved_fields[MAX_AGG_FIELDS];
@@ -1906,8 +1907,10 @@ int parse_sizeof_value (void) {
     
     long saved_declarator_array_count = declarator_array_count;
     long saved_declarator_first_array_count = declarator_first_array_count;
+    long saved_declarator_last_array_count = declarator_last_array_count;
     
     int size = DATA_INT & 0x1f, i;
+    memcpy (saved_tag_name, parsed_type_tag_name, sizeof (saved_tag_name));
     
     for (i = 0; i < saved_field_count && i < MAX_AGG_FIELDS; i++) {
         saved_fields[i] = parsed_field_sizes[i];
@@ -1944,7 +1947,10 @@ int parse_sizeof_value (void) {
             declarator_last_array_count = 1;
             
             if (tok.kind != TOK_RPAREN) {
+            
                 parse_declarator (&name);
+                base_size = parsed_type_size;
+            
             }
             
             size = declarator_object_size (base_size);
@@ -2134,6 +2140,14 @@ int parse_sizeof_value (void) {
     parsed_type_is_unsigned = saved_is_unsigned;
     parsed_type_is_floating = saved_is_floating;
     parsed_type_has_tag = saved_has_tag;
+    parsed_type_is_array_typedef = saved_is_array_typedef;
+    parsed_type_array_element_size = saved_array_element_size;
+    parsed_type_array_count = saved_type_array_count;
+    parsed_type_array_first_count = saved_type_array_first_count;
+    parsed_type_array_last_count = saved_type_array_last_count;
+    parsed_type_array_dimensions = saved_type_array_dimensions;
+    
+    memcpy (parsed_type_tag_name, saved_tag_name, sizeof (parsed_type_tag_name));
     parsed_type_is_inline = saved_is_inline;
     
     clear_parsed_fields ();
@@ -2148,6 +2162,7 @@ int parse_sizeof_value (void) {
     declarator_array_unsized = saved_declarator_array_unsized;
     declarator_array_count = saved_declarator_array_count;
     declarator_first_array_count = saved_declarator_first_array_count;
+    declarator_last_array_count = saved_declarator_last_array_count;
     declarator_array_dimensions = saved_declarator_array_dimensions;
     
     if (size < 1) {
@@ -2247,6 +2262,13 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     int saved_is_unsigned = parsed_type_is_unsigned;
     int saved_is_floating = parsed_type_is_floating;
     int saved_has_tag = parsed_type_has_tag;
+    int saved_is_array_typedef = parsed_type_is_array_typedef;
+    int saved_array_element_size = parsed_type_array_element_size;
+    long saved_type_array_count = parsed_type_array_count;
+    long saved_type_array_first_count = parsed_type_array_first_count;
+    long saved_type_array_last_count = parsed_type_array_last_count;
+    int saved_type_array_dimensions = parsed_type_array_dimensions;
+    char saved_tag_name[sizeof parsed_type_tag_name];
     int saved_is_inline = parsed_type_is_inline;
     int saved_field_count = parsed_field_count;
     int saved_fields[MAX_AGG_FIELDS];
@@ -2259,6 +2281,7 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     
     long saved_declarator_array_count = declarator_array_count;
     long saved_declarator_first_array_count = declarator_first_array_count;
+    long saved_declarator_last_array_count = declarator_last_array_count;
     
     char *name = 0;
     int size = DATA_INT & 0x1f;
@@ -2266,6 +2289,8 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     int is_pointer = 0;
     int ok = 0;
     int i;
+    
+    memcpy (saved_tag_name, parsed_type_tag_name, sizeof (saved_tag_name));
     
     for (i = 0; i < saved_field_count && i < MAX_AGG_FIELDS; i++) {
         saved_fields[i] = parsed_field_sizes[i];
@@ -2336,6 +2361,14 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     parsed_type_is_unsigned = saved_is_unsigned;
     parsed_type_is_floating = saved_is_floating;
     parsed_type_has_tag = saved_has_tag;
+    parsed_type_is_array_typedef = saved_is_array_typedef;
+    parsed_type_array_element_size = saved_array_element_size;
+    parsed_type_array_count = saved_type_array_count;
+    parsed_type_array_first_count = saved_type_array_first_count;
+    parsed_type_array_last_count = saved_type_array_last_count;
+    parsed_type_array_dimensions = saved_type_array_dimensions;
+    
+    memcpy (parsed_type_tag_name, saved_tag_name, sizeof (parsed_type_tag_name));
     parsed_type_is_inline = saved_is_inline;
     
     clear_parsed_fields ();
@@ -2352,6 +2385,7 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     declarator_array_unsized = saved_declarator_array_unsized;
     declarator_array_count = saved_declarator_array_count;
     declarator_first_array_count = saved_declarator_first_array_count;
+    declarator_last_array_count = saved_declarator_last_array_count;
     declarator_array_dimensions = saved_declarator_array_dimensions;
     
     if (out_size) {
@@ -2796,6 +2830,9 @@ static void load_typedef_name (struct typedef_entry *entry) {
         parsed_type_is_floating = 0;
         parsed_type_is_array_typedef = 0;
         parsed_type_array_count = 1;
+        parsed_type_array_first_count = 1;
+        parsed_type_array_last_count = 1;
+        parsed_type_array_dimensions = 0;
         parsed_type_array_element_size = DATA_NONE;
         parsed_calling_convention = TOK_EOF;
         
@@ -2813,6 +2850,9 @@ static void load_typedef_name (struct typedef_entry *entry) {
     parsed_type_is_floating = 0;
     parsed_type_is_array_typedef = entry->is_array;
     parsed_type_array_count = entry->array_count > 0 ? entry->array_count : 1;
+    parsed_type_array_first_count = entry->array_first_count;
+    parsed_type_array_last_count = entry->array_last_count;
+    parsed_type_array_dimensions = entry->array_dimensions;
     parsed_type_array_element_size = entry->array_element_size > 0 ? entry->array_element_size : DATA_INT;
     parsed_calling_convention = entry->calling_convention;
     
@@ -2824,7 +2864,7 @@ static void load_typedef_name (struct typedef_entry *entry) {
         strncpy (parsed_type_tag_name, entry->tag_name, sizeof (parsed_type_tag_name) - 1);
         parsed_type_tag_name[sizeof (parsed_type_tag_name) - 1] = '\0';
         
-        parsed_type_has_tag = 1;
+        parsed_type_has_tag = entry->tag_kind ? entry->tag_kind : 1;
     
     }
     
@@ -3093,6 +3133,9 @@ void parse_type_spec (void) {
     parsed_type_tag_name[0] = '\0';
     parsed_type_is_array_typedef = 0;
     parsed_type_array_count = 1;
+    parsed_type_array_first_count = 1;
+    parsed_type_array_last_count = 1;
+    parsed_type_array_dimensions = 0;
     parsed_type_array_element_size = DATA_NONE;
     parsed_type_is_inline = 0;
     parsed_type_is_void = 0;
@@ -3344,17 +3387,8 @@ void parse_type_spec (void) {
         get_token ();
         
         load_typedef_name (entry);
-        
-        if (entry && entry->is_aggregate && entry->tag_name && entry->tag_name[0]) {
-        
-            strncpy (parsed_type_tag_name, entry->tag_name, sizeof (parsed_type_tag_name) - 1);
-            parsed_type_tag_name[sizeof (parsed_type_tag_name) - 1] = '\0';
-            
-            parsed_type_has_tag = 1;
-        
-        }
-        
         parsed_type_only_qualifiers = 0;
+        
         return;
     
     }
@@ -3402,10 +3436,12 @@ void parse_type_spec (void) {
         if (token_is_ident ()) {
         
             tag_name = xstrdup (tok.ident);
-            strncpy (parsed_type_tag_name, tok.ident, sizeof (parsed_type_tag_name) - 1);
             
+            strncpy (parsed_type_tag_name, tok.ident, sizeof (parsed_type_tag_name) - 1);
             parsed_type_tag_name[sizeof (parsed_type_tag_name) - 1] = '\0';
-            has_tag = 1;
+            
+            has_tag = is_union ? TOK_UNION : TOK_STRUCT;
+            parsed_type_has_tag = has_tag;
             
             get_token ();
         
@@ -3533,9 +3569,16 @@ void parse_type_spec (void) {
                         int init_size;
                         
                         int member_info_elem_size;
-                        int member_align;
+                        int member_align, member_scalar_size;
                         
                         parse_declarator (&member);
+                        
+                        member_scalar_size = parsed_type_is_array_typedef && !declarator_is_pointer ? parsed_type_array_element_size : member_type_size;
+                        member_field_count = parsed_field_count;
+                        
+                        for (i = 0; i < member_field_count; i++) {
+                            member_fields[i] = parsed_field_sizes[i];
+                        }
                         
                         if (declarator_is_pointer) {
                         
@@ -3545,12 +3588,12 @@ void parse_type_spec (void) {
                         
                         } else {
                         
-                            member_size = member_type_size;
+                            member_size = member_scalar_size;
                             
                             if (member_field_count <= 0) {
                             
                                 member_field_count = 1;
-                                member_fields[0] = member_type_size;
+                                member_fields[0] = member_scalar_size;
                             
                             }
                         
@@ -3605,7 +3648,7 @@ void parse_type_spec (void) {
                         
                         if (is_union) {
                         
-                            remember_member_info_ex (member, 0, member_size, member_info_elem_size, member_type_size, declarator_is_pointer ? declarator_pointer_depth : 0, declarator_has_array, declarator_is_pointer ? 0 : member_type_is_floating, aggregate_is_packed);
+                            remember_member_info_ex (member, 0, member_size, member_info_elem_size, member_scalar_size, declarator_is_pointer ? declarator_pointer_depth : 0, declarator_has_array, declarator_is_pointer ? 0 : member_type_is_floating, aggregate_is_packed);
                             
                             if (member_size > aggregate_size) {
                                 aggregate_size = member_size;
@@ -3613,13 +3656,17 @@ void parse_type_spec (void) {
                             
                             if (union_init_field_count == 0) {
                             
-                                union_init_field_count = member_field_count;
+                                int r;
                                 
-                                for (i = 0; i < member_field_count; i++) {
-                                    union_init_fields[i] = member_fields[i];
+                                for (r = 0; r < repeat; r++) {
+                                
+                                    for (i = 0; i < member_field_count && union_init_field_count < MAX_AGG_FIELDS; i++) {
+                                        union_init_fields[union_init_field_count++] = member_fields[i];
+                                    }
+                                
                                 }
                                 
-                                union_init_size = init_size;
+                                union_init_size = fields_storage_size (union_init_fields, union_init_field_count);
                             
                             }
                         
@@ -3636,7 +3683,7 @@ void parse_type_spec (void) {
                             
                             aggregate_size = member_offset;
                             
-                            remember_member_info_ex (member, member_offset, member_size, member_info_elem_size, member_type_size, declarator_is_pointer ? declarator_pointer_depth : 0, declarator_has_array, declarator_is_pointer ? 0 : member_type_is_floating, aggregate_is_packed);
+                            remember_member_info_ex (member, member_offset, member_size, member_info_elem_size, member_scalar_size, declarator_is_pointer ? declarator_pointer_depth : 0, declarator_has_array, declarator_is_pointer ? 0 : member_type_is_floating, aggregate_is_packed);
                             aggregate_size += member_size;
                             
                             for (r = 0; r < repeat; r++) {
@@ -3802,6 +3849,12 @@ void parse_type_spec (void) {
             parsed_type_is_void = 0;
             parsed_type_has_tag = has_tag;
             parsed_type_is_packed = aggregate_is_packed;
+            parsed_type_is_array_typedef = 0;
+            parsed_type_array_count = 1;
+            parsed_type_array_first_count = 1;
+            parsed_type_array_last_count = 1;
+            parsed_type_array_dimensions = 0;
+            parsed_type_array_element_size = DATA_NONE;
             
             /*
              * Parsing member declarations may replace parsed_type_tag_name
@@ -3842,7 +3895,7 @@ void parse_type_spec (void) {
             if (tag_name) {
             
                 save_aggregate_tag (tag_name, is_union, parsed_type_size, parsed_type_aggregate_alignment, parsed_field_sizes, parsed_field_count);
-                update_typedef_name_from_aggregate_tag (tag_name, parsed_type_size, parsed_type_aggregate_alignment, parsed_field_sizes, parsed_field_count);
+                update_typedef_name_from_aggregate_tag (tag_name, is_union, parsed_type_size, parsed_type_aggregate_alignment, parsed_field_sizes, parsed_field_count);
             
             }
         
@@ -4018,6 +4071,9 @@ void parse_direct_declarator (char **out_name) {
                         int saved_is_array_typedef = parsed_type_is_array_typedef;
                         int saved_array_element_size = parsed_type_array_element_size;
                         long saved_type_array_count = parsed_type_array_count;
+                        long saved_type_array_first_count = parsed_type_array_first_count;
+                        long saved_type_array_last_count = parsed_type_array_last_count;
+                        int saved_type_array_dimensions = parsed_type_array_dimensions;
                         char saved_tag_name[sizeof parsed_type_tag_name];
                         int saved_is_pointer = declarator_is_pointer;
                         int saved_pointer_depth = declarator_pointer_depth;
@@ -4111,6 +4167,9 @@ void parse_direct_declarator (char **out_name) {
                         parsed_type_is_array_typedef = saved_is_array_typedef;
                         parsed_type_array_element_size = saved_array_element_size;
                         parsed_type_array_count = saved_type_array_count;
+                        parsed_type_array_first_count = saved_type_array_first_count;
+                        parsed_type_array_last_count = saved_type_array_last_count;
+                        parsed_type_array_dimensions = saved_type_array_dimensions;
                         parsed_type_is_inline = saved_is_inline;
                         
                         memcpy (parsed_type_tag_name, saved_tag_name, sizeof (parsed_type_tag_name));

@@ -54,10 +54,13 @@ extern int last_cast_type_object_size;
 extern int last_cast_type_is_floating;
 extern int floating_rhs_result_in_eax_bool;
 
+extern int parsed_type_array_dimensions;
 extern int parsed_type_is_array_typedef;
 extern int parsed_type_array_element_size;
 
 extern long parsed_type_array_count;
+extern long parsed_type_array_first_count;
+extern long parsed_type_array_last_count;
 
 extern int declarator_depth;
 extern int declarator_has_function;
@@ -333,8 +336,13 @@ struct typedef_entry {
     int is_array;
     
     char *tag_name;
-    long array_count;
+    int tag_kind;
     
+    long array_count;
+    long array_first_count;
+    long array_last_count;
+    
+    int array_dimensions;
     enum token_kind calling_convention;
 
 };

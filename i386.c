@@ -250,6 +250,7 @@ static void save_typedef_name (const char *name, int size, int is_unsigned, int 
         entry->tag_name = xstrdup (name);
     }
     
+    entry->tag_kind = !declarator_is_pointer && !declarator_has_function ? parsed_type_has_tag : 0;
     entry->is_void = is_void;
     entry->size = size;
     
@@ -260,8 +261,18 @@ static void save_typedef_name (const char *name, int size, int is_unsigned, int 
     entry->field_count = 0;
     entry->is_array = is_array ? 1 : 0;
     entry->array_count = array_count > 0 ? array_count : 1;
+    entry->array_first_count = declarator_first_array_count;
+    entry->array_last_count = declarator_last_array_count;
+    entry->array_dimensions = declarator_array_dimensions;
     entry->array_element_size = array_element_size > 0 ? array_element_size : DATA_INT;
     entry->calling_convention = calling_convention;
+    
+    if (is_array) {
+    
+        field_sizes = parsed_field_sizes;
+        field_count = parsed_field_count;
+    
+    }
     
     for (i = 0; i < field_count && i < MAX_AGG_FIELDS; i++) {
         entry->field_sizes[entry->field_count++] = field_sizes[i];
@@ -6304,25 +6315,6 @@ static void skip_initializer (void) {
     skip_balanced_until (TOK_COMMA, TOK_RBRACE, TOK_EOF);
 }
 
-static void apply_typedef_array_to_declarator (void) {
-
-    if (parsed_type_is_array_typedef && !declarator_is_pointer && !declarator_has_array && !declarator_has_function) {
-    
-        declarator_has_array = 1;
-        
-        declarator_array_count = parsed_type_array_count > 0 ? parsed_type_array_count : 1;
-        declarator_first_array_count = declarator_array_count;
-        declarator_last_array_count = declarator_array_count;
-        declarator_array_dimensions = 1;
-        
-        if (parsed_type_array_element_size > 0) {
-            parsed_type_size = parsed_type_array_element_size;
-        }
-    
-    }
-
-}
-
 static void parse_old_style_param_decls (void) {
 
     while (is_type_start (tok.kind)) {
@@ -8509,8 +8501,6 @@ static void parse_block (void) {
                 if (declarator_alignment > declaration_alignment) {
                     declaration_alignment = declarator_alignment;
                 }
-                
-                apply_typedef_array_to_declarator ();
                 
                 if (declarator_has_array && declarator_array_unsized && tok.kind == TOK_ASSIGN) {
                 
@@ -35615,7 +35605,6 @@ static void parse_for_init_declaration (int scope_start, long stack_start, long 
         const char *name_start, *name_caret;
         
         parse_declarator (&name);
-        apply_typedef_array_to_declarator ();
         
         name_line = last_declarator_name_line;
         name_start = last_declarator_name_start;
@@ -41253,8 +41242,6 @@ static void parse_external_after_type (void) {
         declaration_dllexport = declaration_dllexport || parsed_dllexport || declarator_dllexport;
         declaration_noreturn = declaration_noreturn || parsed_noreturn || declarator_noreturn;
         declaration_naked = declaration_naked || parsed_naked || declarator_naked;
-        
-        apply_typedef_array_to_declarator ();
         
         decl_is_pointer = declarator_is_pointer;
         decl_pointer_depth = declarator_pointer_depth;
