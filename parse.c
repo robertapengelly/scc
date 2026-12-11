@@ -1899,6 +1899,7 @@ int parse_sizeof_value (void) {
     int saved_field_count = parsed_field_count;
     int saved_fields[MAX_AGG_FIELDS];
     
+    int saved_declarator_pointer_depth = declarator_pointer_depth;
     int saved_declarator_is_pointer = declarator_is_pointer;
     int saved_declarator_has_array = declarator_has_array;
     int saved_declarator_has_function = declarator_has_function;
@@ -2157,6 +2158,7 @@ int parse_sizeof_value (void) {
     }
     
     declarator_is_pointer = saved_declarator_is_pointer;
+    declarator_pointer_depth = saved_declarator_pointer_depth;
     declarator_has_array = saved_declarator_has_array;
     declarator_has_function = saved_declarator_has_function;
     declarator_array_unsized = saved_declarator_array_unsized;
@@ -2273,6 +2275,7 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     int saved_field_count = parsed_field_count;
     int saved_fields[MAX_AGG_FIELDS];
     
+    int saved_declarator_pointer_depth = declarator_pointer_depth;
     int saved_declarator_is_pointer = declarator_is_pointer;
     int saved_declarator_has_array = declarator_has_array;
     int saved_declarator_has_function = declarator_has_function;
@@ -2380,6 +2383,7 @@ int parse_cast_type_name (int *out_size, int *out_is_unsigned, int *out_is_point
     parsed_field_count = saved_field_count;
     
     declarator_is_pointer = saved_declarator_is_pointer;
+    declarator_pointer_depth = saved_declarator_pointer_depth;
     declarator_has_array = saved_declarator_has_array;
     declarator_has_function = saved_declarator_has_function;
     declarator_array_unsized = saved_declarator_array_unsized;
