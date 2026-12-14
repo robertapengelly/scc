@@ -25445,7 +25445,7 @@ static void emit_floating_binary_now (enum token_kind k) {
         
         case TOK_MINUS:     case TOK_MINUSEQ:
         
-            fprintf (state->ofp, "    fsubrp\n");
+            fprintf (state->ofp, state->syntax & ASM_SYNTAX_INTEL ? "    fsubp\n" : "    fsubrp\n");
             break;
         
         case TOK_STAR:      case TOK_STAREQ:
