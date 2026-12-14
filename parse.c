@@ -3133,6 +3133,7 @@ void parse_type_spec (void) {
     parsed_type_aggregate_alignment = 0;
     parsed_type_is_aggregate = 0;
     parsed_type_is_unsigned = 0;
+    parsed_type_is_floating = 0;
     parsed_type_has_tag = 0;
     parsed_type_tag_name[0] = '\0';
     parsed_type_is_array_typedef = 0;
@@ -3924,6 +3925,7 @@ void parse_type_spec (void) {
         
         parsed_storage_class = aggregate_storage_class;
         parsed_type_is_inline = aggregate_is_inline;
+        parsed_type_is_floating = 0;
         
         return;
     
