@@ -20380,6 +20380,9 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             
             if (cast_pointer_depth > 0) {
             
+                postfix_member_seen = 0;
+                postfix_value_is_array = 0;
+                
                 set_rhs_last_pointer_info (cast_pointer_depth, cast_pointed_size);
                 
                 if (tok.kind == TOK_RPAREN) {
