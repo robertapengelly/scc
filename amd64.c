@@ -13283,6 +13283,87 @@ static int emit_statement_rhs_const32_to_rdx_if_possible (void);
 static void emit_floating_stack_to_int_pair_now (const char *lo, const char *hi, int is_unsigned);
 static void emit_integer_pair_to_floating_stack_now (const char *lo, const char *hi, int size, int is_unsigned);
 
+static int emit_load_deref_member_address_to_reg_now (const char *reg, const char *name, struct local_symbol *src, const char *start, const char *caret, unsigned long line, int *size, int *is_unsigned) {
+
+    int indirect = tok.kind == TOK_ARROW;
+    int pointer_depth, pointed_size, pointed_is_unsigned;
+    
+    if (src) {
+    
+        postfix_copy_lvalue_size = indirect ? src->pointed_size : src->size;
+        postfix_copy_lvalue_tag_name = indirect ? src->pointed_tag_name : src->tag_name;
+        
+        if (indirect) {
+        
+            if (src->is_static && src->static_label) {
+                emit_load_global_to_reg (reg, src->static_label, DATA_PTR);
+            } else {
+                emit_load_local_to_reg (reg, src->offset, DATA_PTR);
+            }
+        
+        } else if (src->is_static && src->static_label) {
+            emit_load_address_to_reg_now (reg, src->static_label);
+        } else {
+            emit_load_local_address_to_reg_now (reg, src->offset);
+        }
+    
+    } else if (find_global_symbol (name) >= 0) {
+    
+        postfix_copy_lvalue_size = indirect ? get_global_symbol_pointed_size (name) : get_global_symbol_object_size (name);
+        postfix_copy_lvalue_tag_name = get_global_symbol_tag_name (name);
+        
+        if (indirect) {
+            emit_load_global_to_reg (reg, name, DATA_PTR);
+        } else {
+            emit_load_address_to_reg_now (reg, name);
+        }
+    
+    } else {
+    
+        report_line_at (get_filename (), line, REPORT_ERROR, start, caret, "unknown symbol '%s'", name);
+        return 0;
+    
+    }
+    
+    emit_apply_postfix_member_access_to_reg_now (reg);
+    
+    pointer_depth = postfix_member_pointer_depth;
+    pointed_size = postfix_member_pointed_size;
+    pointed_is_unsigned = postfix_member_is_unsigned;
+    
+    if (postfix_member_seen && (tok.kind == TOK_INCR || tok.kind == TOK_DECR)) {
+    
+        enum token_kind op = tok.kind;
+        get_token ();
+        
+        if (pointer_depth > 1) {
+            postfix_member_pointed_size = DATA_PTR;
+        }
+        
+        emit_apply_postfix_member_incdec_now (reg, op);
+    
+    }
+    
+    postfix_member_seen = 0;
+    postfix_value_is_array = 0;
+    
+    if (pointer_depth <= 0) {
+    
+        report_line_at (get_filename (), line, REPORT_ERROR, start, caret, "cannot dereference member of '%s'", name);
+        return 0;
+    
+    }
+    
+    set_rhs_last_pointer_info (pointer_depth, pointed_size);
+    rhs_last_pointer_base_is_unsigned = pointed_is_unsigned;
+    
+    *size = rhs_last_pointed_size;
+    *is_unsigned = pointer_depth > 1 || pointed_is_unsigned;
+    
+    return 1;
+
+}
+
 static void emit_load_assignment_rhs_to_pair (const char *lo, const char *hi) {
 
     if (_accept (TOK_LPAREN)) {
@@ -13733,6 +13814,35 @@ static void emit_load_assignment_rhs_to_pair (const char *lo, const char *hi) {
         
         src = find_local_symbol (name);
         global_index = find_global_symbol (name);
+        
+        if (tok.kind == TOK_ARROW || tok.kind == TOK_DOT) {
+        
+            if (emit_load_deref_member_address_to_reg_now (lo, name, src, name_start, name_caret, name_line, &deref_size, &deref_unsigned)) {
+            
+                int depth = rhs_last_pointer_depth;
+                int pointed_size = rhs_last_pointer_base_size;
+                int pointed_is_unsigned = rhs_last_pointer_base_is_unsigned;
+                
+                emit_load_deref_reg_ex_now (lo, deref_size, deref_unsigned);
+                
+                if (depth > 1) {
+                
+                    set_rhs_last_pointer_info (depth - 1, pointed_size);
+                    rhs_last_pointer_base_is_unsigned = pointed_is_unsigned;
+                
+                } else {
+                
+                    clear_rhs_last_pointer_info ();
+                    rhs_last_scalar_is_unsigned = deref_unsigned && deref_size >= (DATA_INT & 0x1f) ? 1 : 0;
+                
+                }
+            
+            }
+            
+            free (name);
+            return;
+        
+        }
         
         if (!src && global_index >= 0 && tok.kind == TOK_LPAREN &&
             get_global_symbol_kind (name) == GLOBAL_SYMBOL_FUNCTION) {
@@ -21274,21 +21384,7 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             enum token_kind lhs_postfix_op = TOK_EOF;
             enum token_kind member_op = TOK_EOF;
             
-            char *member;
-            
-            const char *member_start;
-            const char *member_caret;
-            
-            unsigned long member_line;
-            
             int lhs_has_postfix = 0;
-            int offset = 0;
-            
-            int member_size = DATA_PTR & 0x1f;
-            int member_elem_size = DATA_INT & 0x1f;
-            int member_pointer_depth = 0;
-            int member_load_size = DATA_PTR & 0x1f;
-            
             get_token ();
             
             if (tok.kind == TOK_LPAREN && find_global_symbol (lhs_name) >= 0 &&
@@ -21312,154 +21408,13 @@ static void emit_load_assignment_rhs_to_reg (const char *reg) {
             
             if (tok.kind == TOK_ARROW || tok.kind == TOK_DOT) {
             
-                member_op = tok.kind;
-                get_token ();
-                
-                member_start = tok.start;
-                member_caret = tok.caret;
-                member_line = get_line_number ();
-                
-                if (tok.kind != TOK_IDENT) {
-                
-                    report_line_at (get_filename (), member_line, REPORT_ERROR, member_start, member_caret, "expected member name after %s", member_op == TOK_ARROW ? "->" : ".");
-                    
-                    free (lhs_name);
-                    return;
-                
-                }
-                
-                member = xstrdup (tok.ident);
-                get_token ();
-                
-                if (!find_member_info_ex (member, &offset, &member_size, &member_elem_size, &member_pointer_depth, 0, 0)) {
-                
-                    report_line_at (get_filename (), member_line, REPORT_ERROR, member_start, member_caret, "unknown member '%s'", member);
-                    
-                    free (member);
-                    free (lhs_name);
-                    
-                    return;
-                
-                }
-                
-                free (member);
-                
-                if (member_pointer_depth > 0) {
-                    member_load_size = DATA_PTR & 0x1f;
-                } else {
-                    member_load_size = member_size;
-                }
-                
-                if (member_pointer_depth > 1) {
-                    deref_size = DATA_PTR;
-                } else if (member_pointer_depth == 1 && member_elem_size > 0) {
-                    deref_size = member_elem_size;
-                }
-                
-                if (tok.kind == TOK_INCR || tok.kind == TOK_DECR) {
-                
-                    lhs_has_postfix = 1;
-                    lhs_postfix_op = tok.kind;
-                    
-                    get_token ();
-                
-                }
-                
-                if (tok.kind == TOK_ASSIGN) {
-                
-                    lhs_sym = find_local_symbol (lhs_name);
-                    
-                    if (lhs_sym) {
-                    
-                        if (lhs_sym->is_static && lhs_sym->static_label) {
-                            emit_load_global_to_reg ("rdx", lhs_sym->static_label, DATA_PTR);
-                        } else {
-                            emit_load_local_to_reg ("rdx", lhs_sym->offset, DATA_PTR);
-                        }
-                    
-                    } else if (find_global_symbol (lhs_name) >= 0) {
-                        emit_load_global_to_reg ("rdx", lhs_name, DATA_PTR);
-                    } else {
-                        report_line_at (get_filename (), lhs_line, REPORT_ERROR, lhs_start, lhs_caret, "unknown symbol '%s'", lhs_name);
-                    }
-                    
-                    if (state->ofp && offset != 0) {
-                    
-                        if (state->syntax & ASM_SYNTAX_INTEL) {
-                            fprintf (state->ofp, "    add rdx, %d\n", offset);
-                        } else {
-                            fprintf (state->ofp, "    addq $%d, %%rdx\n", offset);
-                        }
-                    
-                    }
-                    
-                    emit_push_reg_now ("rdx");
-                    get_token ();
-                    
-                    emit_load_assignment_rhs_expression_to_reg (reg);
-                    
-                    emit_pop_reg_now ("rdx");
-                    emit_store_reg_to_deref_reg_now ("rdx", reg, member_load_size);
-                    
-                    free (lhs_name);
-                    return;
-                
-                }
-                
                 lhs_sym = find_local_symbol (lhs_name);
                 
-                if (lhs_sym) {
+                if (emit_load_deref_member_address_to_reg_now (reg, lhs_name, lhs_sym, lhs_start, lhs_caret, lhs_line, &deref_size, &deref_is_unsigned)) {
                 
-                    if (member_op == TOK_DOT) {
-                    
-                        if (lhs_sym->is_static && lhs_sym->static_label) {
-                            emit_load_address_to_reg_now (reg, lhs_sym->static_label);
-                        } else {
-                            emit_load_local_address_to_reg_now (reg, lhs_sym->offset);
-                        }
-                    
-                    } else if (lhs_sym->is_static && lhs_sym->static_label) {
-                        emit_load_global_to_reg (reg, lhs_sym->static_label, DATA_PTR);
-                    } else {
-                        emit_load_local_to_reg (reg, lhs_sym->offset, DATA_PTR);
-                    }
+                    free (lhs_name);
+                    goto dereference_loaded_address;
                 
-                } else if (find_global_symbol (lhs_name) >= 0) {
-                
-                    if (member_op == TOK_DOT) {
-                        emit_load_address_to_reg_now (reg, lhs_name);
-                    } else {
-                        emit_load_global_to_reg (reg, lhs_name, DATA_PTR);
-                    }
-                
-                } else {
-                    report_line_at (get_filename (), lhs_line, REPORT_ERROR, lhs_start, lhs_caret, "unknown symbol '%s'", lhs_name);
-                }
-                
-                if (member_size > (DATA_PTR & 0x1f) && member_pointer_depth == 0) {
-                
-                    if (state->ofp && offset != 0) {
-                    
-                        if (state->syntax & ASM_SYNTAX_INTEL) {
-                            fprintf (state->ofp, "    add %s, %d\n", reg, offset);
-                        } else {
-                            fprintf (state->ofp, "    addq $%d, %%%s\n", offset, reg);
-                        }
-                    
-                    }
-                
-                } else {
-                    emit_load_member_from_addr_reg_ex_now (reg, reg, offset, member_load_size, member_pointer_depth == 0 ? last_found_member_is_unsigned : 1);
-                }
-                
-                if (lhs_has_postfix) {
-                    /* Already applied above only for assignment forms. */
-                }
-                
-                if (member_pointer_depth > 0) {
-                    set_rhs_last_pointer_info (member_pointer_depth, member_elem_size);
-                } else {
-                    clear_rhs_last_pointer_info ();
                 }
                 
                 free (lhs_name);
