@@ -13283,6 +13283,9 @@ static int emit_statement_rhs_const32_to_rdx_if_possible (void);
 static void emit_floating_stack_to_int_pair_now (const char *lo, const char *hi, int is_unsigned);
 static void emit_integer_pair_to_floating_stack_now (const char *lo, const char *hi, int size, int is_unsigned);
 
+static int emit_load_parenthesized_deref_postfix_incdec_subscript_to_reg_now (const char *reg);
+static int source_starts_lparen_deref_postfix_incdec_at (const char *p);
+
 static int emit_load_deref_member_address_to_reg_now (const char *reg, const char *name, struct local_symbol *src, const char *start, const char *caret, unsigned long line, int *size, int *is_unsigned) {
 
     int indirect = tok.kind == TOK_ARROW;
@@ -13366,6 +13369,16 @@ static int emit_load_deref_member_address_to_reg_now (const char *reg, const cha
 
 static void emit_load_assignment_rhs_to_pair (const char *lo, const char *hi) {
 
+    if (tok.kind == TOK_LPAREN && source_starts_lparen_deref_postfix_incdec_at (tok.caret)) {
+    
+        get_token ();
+        
+        if (emit_load_parenthesized_deref_postfix_incdec_subscript_to_reg_now (lo)) {
+            return;
+        }
+    
+    }
+    
     if (_accept (TOK_LPAREN)) {
     
         int old_assignment64_stop_before_condition_operator;
@@ -19144,6 +19157,7 @@ static int emit_load_parenthesized_deref_postfix_incdec_subscript_to_reg_now (co
     
     int global_index;
     int pointer_depth = 0;
+    int pointed_is_unsigned = 0;
     int pointed_size = DATA_INT & 0x1f;
     int elem_size = DATA_INT & 0x1f;
     int lvalue_size = DATA_INT & 0x1f;
@@ -19201,11 +19215,13 @@ static int emit_load_parenthesized_deref_postfix_incdec_subscript_to_reg_now (co
     
         pointer_depth = src->pointer_depth;
         pointed_size = src->pointed_size;
+        pointed_is_unsigned = src->pointed_is_unsigned;
     
     } else if (global_index >= 0) {
     
         pointer_depth = get_global_symbol_pointer_depth (name);
         pointed_size = get_global_symbol_pointed_size (name);
+        pointed_is_unsigned = get_global_symbol_pointed_is_unsigned (name);
     
     } else {
     
@@ -19263,7 +19279,7 @@ static int emit_load_parenthesized_deref_postfix_incdec_subscript_to_reg_now (co
         emit_load_global_to_reg (addr_reg, name, DATA_PTR);
     }
     
-    emit_load_member_from_addr_reg_now (reg, addr_reg, 0, lvalue_size);
+    emit_load_member_from_addr_reg_ex_now (reg, addr_reg, 0, lvalue_size, pointer_depth > 1 || pointed_is_unsigned);
     emit_push_reg_now (reg);
     
     if (state->ofp) {
@@ -19284,9 +19300,15 @@ static int emit_load_parenthesized_deref_postfix_incdec_subscript_to_reg_now (co
     }
     
     if (pointer_depth > 1) {
+    
         set_rhs_last_pointer_info (pointer_depth - 1, pointed_size);
+        rhs_last_pointer_base_is_unsigned = pointed_is_unsigned;
+    
     } else {
+    
         clear_rhs_last_pointer_info ();
+        rhs_last_scalar_is_unsigned = pointed_is_unsigned && lvalue_size >= (DATA_INT & 0x1f) ? 1 : 0;
+    
     }
     
     free (name);
