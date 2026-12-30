@@ -27534,96 +27534,35 @@ static void emit_assignment64_bool_result_to_pair_now (const char *lo, const cha
 
 }
 
-static void emit_assignment64_logical_op_to_pair_now (enum token_kind op, const char *lo, const char *hi) {
+static void emit_statement_test_pair_jump_if_false (const char *lo, const char *hi, int label);
+static void emit_statement_test_pair_jump_if_true (const char *lo, const char *hi, int label);
 
-    int true_label;
-    int false_label;
-    int end_label;
+static void emit_load_assignment_rhs_expression_to_pair_prec_internal (const char *lo, const char *hi, int is_unsigned, int min_prec);
+
+static void emit_assignment64_logical_op_to_pair_now (enum token_kind op, int is_unsigned, int prec) {
+
+    int true_label = anon_label++;
+    int false_label = anon_label++;
+    int end_label = anon_label++;
     
-    if (!state->ofp) {
-        return;
-    }
-    
-    true_label = anon_label++;
-    false_label = anon_label++;
-    end_label = anon_label++;
-    
-    if (state->syntax & ASM_SYNTAX_INTEL) {
-    
-        fprintf (state->ofp, "    test edx, edx\n");
-        fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), op == TOK_LOGOR ? true_label : end_label);
-        fprintf (state->ofp, "    test eax, eax\n");
-        fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), op == TOK_LOGOR ? true_label : end_label);
-        
-        if (op == TOK_LOGAND) {
-        
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jmp L%d\n" : "    jmp .L%d\n"), false_label);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), end_label);
-            fprintf (state->ofp, "    test ecx, ecx\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), true_label);
-            fprintf (state->ofp, "    test ebx, ebx\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), true_label);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), false_label);
-            fprintf (state->ofp, "    xor eax, eax\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jmp L%d\n" : "    jmp .L%d\n"), end_label + 1);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), true_label);
-            fprintf (state->ofp, "    mov eax, 1\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), end_label + 1);
-        
-        } else {
-        
-            fprintf (state->ofp, "    test ecx, ecx\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), true_label);
-            fprintf (state->ofp, "    test ebx, ebx\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jnz L%d\n" : "    jnz .L%d\n"), true_label);
-            fprintf (state->ofp, "    xor eax, eax\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "    jmp L%d\n" : "    jmp .L%d\n"), end_label);
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), true_label);
-            fprintf (state->ofp, "    mov eax, 1\n");
-            fprintf (state->ofp, (((state->syntax & ASM_SYNTAX_MASM) || (state->syntax & ASM_SYNTAX_NASM)) ? "L%d:\n" : ".L%d:\n"), end_label);
-        
-        }
-    
+    if (op == TOK_LOGAND) {
+        emit_statement_test_pair_jump_if_false ("eax", "edx", false_label);
     } else {
-    
-        fprintf (state->ofp, "    testl %%edx, %%edx\n");
-        fprintf (state->ofp, op == TOK_LOGOR ? "    jnz .L%d\n" : "    jnz .L%d\n", op == TOK_LOGOR ? true_label : end_label);
-        fprintf (state->ofp, "    testl %%eax, %%eax\n");
-        fprintf (state->ofp, op == TOK_LOGOR ? "    jnz .L%d\n" : "    jnz .L%d\n", op == TOK_LOGOR ? true_label : end_label);
-        
-        if (op == TOK_LOGAND) {
-        
-            fprintf (state->ofp, "    jmp .L%d\n", false_label);
-            fprintf (state->ofp, ".L%d:\n", end_label);
-            fprintf (state->ofp, "    testl %%ecx, %%ecx\n");
-            fprintf (state->ofp, "    jnz .L%d\n", true_label);
-            fprintf (state->ofp, "    testl %%ebx, %%ebx\n");
-            fprintf (state->ofp, "    jnz .L%d\n", true_label);
-            fprintf (state->ofp, ".L%d:\n", false_label);
-            fprintf (state->ofp, "    xorl %%eax, %%eax\n");
-            fprintf (state->ofp, "    jmp .L%d\n", end_label + 1);
-            fprintf (state->ofp, ".L%d:\n", true_label);
-            fprintf (state->ofp, "    movl $1, %%eax\n");
-            fprintf (state->ofp, ".L%d:\n", end_label + 1);
-        
-        } else {
-        
-            fprintf (state->ofp, "    testl %%ecx, %%ecx\n");
-            fprintf (state->ofp, "    jnz .L%d\n", true_label);
-            fprintf (state->ofp, "    testl %%ebx, %%ebx\n");
-            fprintf (state->ofp, "    jnz .L%d\n", true_label);
-            fprintf (state->ofp, "    xorl %%eax, %%eax\n");
-            fprintf (state->ofp, "    jmp .L%d\n", end_label);
-            fprintf (state->ofp, ".L%d:\n", true_label);
-            fprintf (state->ofp, "    movl $1, %%eax\n");
-            fprintf (state->ofp, ".L%d:\n", end_label);
-        
-        }
-    
+        emit_statement_test_pair_jump_if_true ("eax", "edx", true_label);
     }
     
-    anon_label++;
-    emit_assignment64_bool_result_to_pair_now (lo, hi);
+    emit_load_assignment_rhs_expression_to_pair_prec_internal ("eax", "edx", is_unsigned, prec + 1);
+    emit_statement_test_pair_jump_if_false ("eax", "edx", false_label);
+    
+    emit_statement_label (true_label);
+    emit_mov_imm_to_reg_now ("eax", 1);
+    emit_statement_jump (end_label);
+    
+    emit_statement_label (false_label);
+    emit_mov_imm_to_reg_now ("eax", 0);
+    
+    emit_statement_label (end_label);
+    emit_assignment64_bool_result_to_pair_now ("eax", "edx");
 
 }
 
@@ -27685,6 +27624,19 @@ static void emit_load_assignment_rhs_expression_to_pair_prec_internal (const cha
         
         emit_preserve_assignment64_regs (op);
         
+        if (op == TOK_LOGAND || op == TOK_LOGOR) {
+        
+            emit_assignment64_logical_op_to_pair_now (op, is_unsigned, prec);
+            
+            result_unsigned = 0;
+            result_is_wide = 0;
+            current_pair_is_eax_edx = 1;
+            
+            emit_restore_assignment64_regs (op);
+            continue;
+        
+        }
+        
         /*
          * The right operand of a 64-bit shift is a plain integer shift
          * count, not a 64-bit value.  Loading it through the 64-bit primary
@@ -27745,16 +27697,7 @@ static void emit_load_assignment_rhs_expression_to_pair_prec_internal (const cha
         
         }
         
-        if (op == TOK_LOGAND || op == TOK_LOGOR) {
-        
-            emit_assignment64_logical_op_to_pair_now (op, lo, hi);
-            
-            result_unsigned = 0;
-            result_is_wide = 0;
-            
-            current_pair_is_eax_edx = result_pair_is_eax_edx;
-        
-        } else if (is_value_compare_operator (op)) {
+        if (is_value_compare_operator (op)) {
         
             emit_assignment64_compare_op_to_pair_now (op, lo, hi, is_unsigned);
             
