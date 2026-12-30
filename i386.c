@@ -26502,6 +26502,8 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
         int rhs_pointed_size;
         int rhs_pointer_base_size;
         int rhs_pointer_base_is_unsigned;
+        
+        int saved_preserve_wide_member_address;
         int scale_rhs = 0;
         int scale_lhs = 0;
         
@@ -26529,7 +26531,12 @@ static int emit_load_assignment_binary_expression_prec_to_reg (const char *reg, 
         }
         
         emit_push_reg_now ("eax");
+        
+        saved_preserve_wide_member_address = call_argument_preserve_wide_member_address;
+        call_argument_preserve_wide_member_address = 0;
+        
         rhs_is_unsigned = emit_load_assignment_binary_expression_prec_to_reg ("edx", prec + 1);
+        call_argument_preserve_wide_member_address = saved_preserve_wide_member_address;
         
         if (rhs_is_unsigned && op != TOK_LSH && op != TOK_RSH) {
             is_unsigned = 1;
