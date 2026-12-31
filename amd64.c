@@ -8531,6 +8531,8 @@ static int auto_initializer_needs_runtime_now (void) {
 
 }
 
+static char *emit_string_literal_global (void);
+
 static void parse_local_initializer_value (struct local_init *init, int object_size, int object_is_floating) {
 
     init->kind = LOCAL_INIT_CONST;
@@ -8550,6 +8552,16 @@ static void parse_local_initializer_value (struct local_init *init, int object_s
         }
         
         expect (TOK_RBRACE, "}");
+        return;
+    
+    }
+    
+    if (is_string_token ()) {
+    
+        init->kind = LOCAL_INIT_ADDRESS;
+        init->symbol = emit_string_literal_global ();
+        
+        switch_section (SECTION_TEXT);
         return;
     
     }
@@ -8618,24 +8630,52 @@ static void parse_local_initializer_value (struct local_init *init, int object_s
 
 }
 
-static void parse_local_string_field_initializer (struct local_init *inits, int *init_count, int max_inits, long base_offset, int field_size) {
+static int parse_local_string_field_initializer (struct local_init *inits, int *init_count, int max_inits, long base_offset, const int *fields, int field_count, int *field_index, long field_offset, int element_size, const char *owner_tag_name) {
 
     int64_s values[MAX_STRING_INIT_BYTES];
+    
+    int elem_size = tok.kind == TOK_LSTR ? (DATA_SHORT & 0x1f) : (DATA_CHAR & 0x1f);
+    int field_size = aggregate_initializer_string_array_size (owner_tag_name, element_size, field_offset, elem_size);
     int value_count = 0, i;
+    int consumed;
+    
+    if (!field_size) {
+    
+        inits[*init_count].offset = base_offset + field_offset;
+        inits[*init_count].size = fields[*field_index];
+        
+        parse_local_initializer_value (&inits[*init_count], 0, 0);
+        (*init_count)++;
+        
+        return fields[*field_index];
+    
+    }
+    
+    consumed = fields[*field_index];
+    
+    while (consumed < field_size && *field_index + 1 < field_count) {
+    
+        int size = fields[++*field_index];
+        consumed += size < 0 ? -size : size;
+    
+    }
     
     parse_string_initializer_values (values, MAX_STRING_INIT_BYTES, &value_count);
     
-    for (i = 0; i < field_size; i++) {
+    if (value_count > MAX_STRING_INIT_BYTES || field_size / elem_size > max_inits - *init_count) {
     
-        if (*init_count >= max_inits) {
-            continue;
-        }
-        
-        inits[*init_count].offset = base_offset + i;
-        inits[*init_count].size = 1;
+        report_line_at (get_filename (), get_line_number (), REPORT_ERROR, tok.report_start, tok.report_caret, "too many local initializer values");
+        return field_size;
+    
+    }
+    
+    for (i = 0; i < field_size / elem_size; i++) {
+    
+        inits[*init_count].offset = base_offset + field_offset + i * elem_size;
+        inits[*init_count].size = elem_size;
         inits[*init_count].kind = LOCAL_INIT_CONST;
         inits[*init_count].symbol = 0;
-        inits[*init_count].value.low = (i < value_count) ? (values[i].low & 0xffUL) : 0;
+        inits[*init_count].value.low = (i < value_count) ? values[i].low : 0;
         inits[*init_count].value.high = 0;
         inits[*init_count].source_offset = 0;
         inits[*init_count].source_size = 0;
@@ -8643,6 +8683,8 @@ static void parse_local_string_field_initializer (struct local_init *inits, int 
         (*init_count)++;
     
     }
+    
+    return field_size;
 
 }
 
@@ -8972,7 +9014,7 @@ static int parse_local_designated_aggregate_initializer (struct local_init *init
 
 }
 
-static void parse_local_aggregate_initializer_group (struct local_init *inits, int *init_count, int max_inits, long base_offset, const int *fields, int field_count, int *field_index, long *field_offset) {
+static void parse_local_aggregate_initializer_group (struct local_init *inits, int *init_count, int max_inits, long base_offset, const int *fields, int field_count, int *field_index, long *field_offset, int element_size, const char *owner_tag_name) {
 
     int braced = 0;
     
@@ -9008,13 +9050,13 @@ static void parse_local_aggregate_initializer_group (struct local_init *inits, i
         field_size = fields[*field_index];
         
         if (tok.kind == TOK_LBRACE) {
-            parse_local_aggregate_initializer_group (inits, init_count, max_inits, base_offset, fields, field_count, field_index, field_offset);
+            parse_local_aggregate_initializer_group (inits, init_count, max_inits, base_offset, fields, field_count, field_index, field_offset, element_size, owner_tag_name);
         } else {
         
             if (*init_count < max_inits) {
             
                 if (is_string_token ()) {
-                    parse_local_string_field_initializer (inits, init_count, max_inits, base_offset + *field_offset, field_size);
+                    field_size = parse_local_string_field_initializer (inits, init_count, max_inits, base_offset, fields, field_count, field_index, *field_offset, element_size, owner_tag_name);
                 } else {
                 
                     inits[*init_count].offset = base_offset + *field_offset;
@@ -9080,7 +9122,7 @@ static void parse_local_aggregate_initializer_group (struct local_init *inits, i
 
 }
 
-static int parse_local_aggregate_initializer_values (struct local_init *inits, int *init_count, int max_inits, long base_offset, const int *fields, int field_count, int object_size, const char *owner_tag_name) {
+static int parse_local_aggregate_initializer_values (struct local_init *inits, int *init_count, int max_inits, long base_offset, const int *fields, int field_count, int object_size, int element_size, const char *owner_tag_name, int braced) {
 
     int initial_init_count = *init_count;
     int provided_init_count;
@@ -9088,9 +9130,11 @@ static int parse_local_aggregate_initializer_values (struct local_init *inits, i
     int field_index = 0;
     long field_offset = 0;
     
-    if (tok.kind == TOK_LBRACE) {
+    if (braced || tok.kind == TOK_LBRACE) {
     
-        get_token ();
+        if (!braced) {
+            get_token ();
+        }
         
         if (tok.kind == TOK_DOT) {
             return parse_local_designated_aggregate_initializer (inits, init_count, max_inits, base_offset, fields, field_count, object_size, owner_tag_name);
@@ -9112,11 +9156,11 @@ static int parse_local_aggregate_initializer_values (struct local_init *inits, i
             field_size = fields[field_index];
             
             if (tok.kind == TOK_LBRACE) {
-                parse_local_aggregate_initializer_group (inits, init_count, max_inits, base_offset, fields, field_count, &field_index, &field_offset);
+                parse_local_aggregate_initializer_group (inits, init_count, max_inits, base_offset, fields, field_count, &field_index, &field_offset, element_size, owner_tag_name);
             } else if (*init_count < max_inits) {
             
                 if (is_string_token ()) {
-                    parse_local_string_field_initializer (inits, init_count, max_inits, base_offset + field_offset, field_size);
+                    field_size = parse_local_string_field_initializer (inits, init_count, max_inits, base_offset, fields, field_count, &field_index, field_offset, element_size, owner_tag_name);
                 } else {
                 
                     inits[*init_count].offset = base_offset + field_offset;
@@ -9152,7 +9196,7 @@ static int parse_local_aggregate_initializer_values (struct local_init *inits, i
         expect (TOK_RBRACE, "}");
     
     } else {
-        parse_local_aggregate_initializer_group (inits, init_count, max_inits, base_offset, fields, field_count, &field_index, &field_offset);
+        parse_local_aggregate_initializer_group (inits, init_count, max_inits, base_offset, fields, field_count, &field_index, &field_offset, element_size, owner_tag_name);
     }
     
     provided_init_count = *init_count - initial_init_count;
@@ -9249,8 +9293,6 @@ static void emit_block_static_object (const char *label, int size, int is_array,
     }
 
 }
-
-static char *emit_string_literal_global (void);
 
 static void ensure_block_stack_allocated (long block_stack_start, long *block_stack_bytes, int *block_stack_emitted) {
 
@@ -9397,6 +9439,8 @@ static void parse_block (void) {
                 
                 int object_fields[MAX_AGG_FIELDS];
                 int object_field_count = 0;
+                
+                int array_initializer_braced = 0;
                 int init_value_count = 0;
                 
                 int64_s init_values[MAX_AGG_FIELDS];
@@ -9599,6 +9643,11 @@ static void parse_block (void) {
                         ensure_block_stack_allocated (block_stack_start, &block_stack_bytes, &block_stack_emitted);
                     }
                     
+                    if (object_is_auto && declarator_has_array && !declarator_is_pointer && !parsed_type_is_aggregate && declarator_array_dimensions == 1 &&
+                        (parsed_type_size == (DATA_CHAR & 0x1f) || parsed_type_size == (DATA_SHORT & 0x1f))) {
+                        array_initializer_braced = _accept (TOK_LBRACE);
+                    }
+                    
                     if ((parsed_storage_class == STORAGE_EXTERN || parsed_dllimport)) {
                     
                         report_line_at (get_filename (), name_line, REPORT_ERROR, name_start, name_caret, "extern declaration '%s' is initialized", name ? name : "");
@@ -9753,24 +9802,31 @@ static void parse_block (void) {
                         
                         expect (TOK_RBRACE, "}");
                     
-                    } else if (object_is_auto && declarator_has_array && !declarator_is_pointer && (parsed_type_size & 0x1f) == (DATA_CHAR & 0x1f) && is_string_token ()) {
+                    } else if (object_is_auto && declarator_has_array && !declarator_is_pointer && !parsed_type_is_aggregate && declarator_array_dimensions == 1 && is_string_token () && parsed_type_size == (tok.kind == TOK_LSTR ? (DATA_SHORT & 0x1f) : (DATA_CHAR & 0x1f))) {
                     
                         int first_init_index = init_count;
                         int value_count = 0;
                         
                         int64_s values[MAX_STRING_INIT_BYTES];
-                        int i;
+                        int i, elem_size = parsed_type_size;
                         
                         parse_string_initializer_values (values, MAX_STRING_INIT_BYTES, &value_count);
                         
-                        if (declarator_array_unsized && value_count > 0 && value_count > object_size) {
+                        if (array_initializer_braced) {
+                        
+                            _accept (TOK_COMMA);
+                            expect (TOK_RBRACE, "}");
+                        
+                        }
+                        
+                        if (declarator_array_unsized && value_count * elem_size > object_size) {
                         
                             long old_offset = object_offset;
                             long new_offset;
                             long delta;
                             
                             int adj_i;
-                            current_local_stack_size += value_count - object_size;
+                            current_local_stack_size += value_count * elem_size - object_size;
                             
                             if (current_local_stack_size > current_function_frame_size) {
                                 current_function_frame_size = current_local_stack_size;
@@ -9779,6 +9835,7 @@ static void parse_block (void) {
                             new_offset = -current_local_stack_size;
                             delta = new_offset - old_offset;
                             object_offset = new_offset;
+                            object_size = value_count * elem_size;
                             declarator_array_count = value_count;
                             
                             if (local_symbol_count > 0 && name && local_symbols[local_symbol_count - 1].name && strcmp (local_symbols[local_symbol_count - 1].name, name) == 0) {
@@ -9794,17 +9851,17 @@ static void parse_block (void) {
                         
                         }
                         
-                        for (i = 0; i < object_size; i++) {
+                        if (value_count > MAX_STRING_INIT_BYTES || object_size / elem_size > MAX_LOCAL_INITS - init_count) {
+                            report_line_at (get_filename (), get_line_number (), REPORT_ERROR, tok.report_start, tok.report_caret, "too many local initializer values");
+                        }
                         
-                            if (init_count >= MAX_LOCAL_INITS) {
-                                continue;
-                            }
-                            
-                            inits[init_count].offset = object_offset + i;
-                            inits[init_count].size = 1;
+                        for (i = 0; i < object_size / elem_size && init_count < MAX_LOCAL_INITS; i++) {
+                        
+                            inits[init_count].offset = object_offset + i * elem_size;
+                            inits[init_count].size = elem_size;
                             inits[init_count].kind = LOCAL_INIT_CONST;
                             inits[init_count].symbol = 0;
-                            inits[init_count].value.low = (i < value_count) ? (values[i].low & 0xffUL) : 0;
+                            inits[init_count].value.low = (i < value_count && i < MAX_STRING_INIT_BYTES) ? values[i].low : 0;
                             inits[init_count].value.high = 0;
                             inits[init_count].source_offset = 0;
                             inits[init_count].source_size = 0;
@@ -9813,10 +9870,12 @@ static void parse_block (void) {
                         
                         }
                     
-                    } else if (object_is_auto && !declarator_is_pointer && (parsed_type_is_aggregate || declarator_has_array) && tok.kind == TOK_LBRACE) {
+                    } else if (object_is_auto && !declarator_is_pointer && (parsed_type_is_aggregate || declarator_has_array) && (array_initializer_braced || tok.kind == TOK_LBRACE)) {
                     
                         int first_init_index = init_count;
-                        int provided_init_count = parse_local_aggregate_initializer_values (inits, &init_count, MAX_LOCAL_INITS, object_offset, object_fields, object_field_count, object_size, parsed_type_tag_name);
+                        int element_size = parsed_type_is_aggregate ? parsed_type_size :
+                            (declarator_has_array && declarator_array_dimensions > 1 && (parsed_type_size == (DATA_CHAR & 0x1f) || parsed_type_size == (DATA_SHORT & 0x1f)) ? declarator_last_array_count * parsed_type_size : 0);
+                        int provided_init_count = parse_local_aggregate_initializer_values (inits, &init_count, MAX_LOCAL_INITS, object_offset, object_fields, object_field_count, object_size, element_size, parsed_type_is_aggregate ? parsed_type_tag_name : 0, array_initializer_braced);
                         int expected_init_count = aggregate_initializer_value_field_count (parsed_field_sizes, parsed_field_count);
                         int zero_initializer = provided_init_count == 1 && first_init_index < init_count && inits[first_init_index].kind == LOCAL_INIT_CONST && !inits[first_init_index].symbol && inits[first_init_index].value.low == 0 && inits[first_init_index].value.high == 0;
                         
@@ -42623,7 +42682,7 @@ static void emit_pending_string_literals (void) {
 
 static char *emit_string_literal_global (void) {
 
-    int64_s values[MAX_AGG_FIELDS];
+    int64_s values[MAX_STRING_INIT_BYTES];
     char label[64];
     
     int elem_size = DATA_CHAR & 0x1f;
@@ -42635,7 +42694,15 @@ static char *emit_string_literal_global (void) {
         sprintf (label, ".LC%d", anon_label++);
     }
     
-    parse_string_initializer_values (values, MAX_AGG_FIELDS, &value_count);
+    parse_string_initializer_values (values, MAX_STRING_INIT_BYTES, &value_count);
+    
+    if (value_count > MAX_STRING_INIT_BYTES) {
+    
+        report_line_at (get_filename (), get_line_number (), REPORT_ERROR, tok.report_start, tok.report_caret, "too many string initializer values");
+        value_count = MAX_STRING_INIT_BYTES;
+    
+    }
+    
     elem_size = parsed_string_initializer_elem_size;
     
     /*

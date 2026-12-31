@@ -1442,6 +1442,62 @@ static int member_owner_name_matches (const char *recorded_name, const char *req
 
 }
 
+int aggregate_initializer_string_array_size (const char *owner_tag_name, int owner_size, long offset, int elem_size) {
+
+    int i;
+    
+    if (owner_size <= 0 || offset < 0) {
+        return 0;
+    }
+    
+    offset %= owner_size;
+    
+    if (!owner_tag_name || !owner_tag_name[0]) {
+        return offset == 0 ? owner_size : 0;
+    }
+    
+    for (i = 0; i < member_info_count; i++) {
+    
+        const struct member_info_entry *member = &member_infos[i];
+        long relative_offset;
+        
+        if (!member_owner_name_matches (member->owner_tag_name, owner_tag_name) ||
+            (member->owner_size != owner_size && member->owner_size != -owner_size)) {
+            continue;
+        }
+        
+        relative_offset = offset - member->offset;
+        
+        if (relative_offset < 0 || relative_offset >= member->size) {
+            continue;
+        }
+        
+        if (member->pointer_depth) {
+            return 0;
+        }
+        
+        if (member->tag_name && member->scalar_elem_size > 0) {
+            return aggregate_initializer_string_array_size (member->tag_name, member->scalar_elem_size, relative_offset, elem_size);
+        }
+        
+        if (member->is_array && member->scalar_elem_size == elem_size) {
+        
+            int size = member->array_dimensions > 1 ? member->elem_size : member->size;
+            
+            if (size > 0 && relative_offset % size == 0) {
+                return size;
+            }
+        
+        }
+        
+        return 0;
+    
+    }
+    
+    return 0;
+
+}
+
 int find_member_info_ex_bounded (const char *name, int max_size, const char *owner_tag_name, int *offset, int *size, int *elem_size, int *pointer_depth, int *is_array, int *is_floating) {
 
     int best;

@@ -423,6 +423,7 @@ void clear_pending_params (void);
 void skip_balanced_until (enum token_kind stop1, enum token_kind stop2, enum token_kind stop3);
 int parse_constexpr_null_member_address_after_lparen (int64_s *out, int *parentheses);
 
+int aggregate_initializer_string_array_size (const char *owner_tag_name, int owner_size, long offset, int elem_size);
 int find_member_info_ex_bounded (const char *name, int max_size, const char *owner_tag_name, int *offset, int *size, int *elem_size, int *pointer_depth, int *is_array, int *is_floating);
 int type_alignment (int size);
 
